@@ -6,6 +6,15 @@
 
 package require Tk
 
+# Allow finding the vendored tkpath during development
+set scriptDir [file dirname [file normalize [info script]]]
+set vendorDir [file join $scriptDir .. vendor tkpath]
+if {[file isdirectory $vendorDir]} {
+    lappend auto_path $vendorDir
+}
+
+package require tkpath
+
 # ------------------------------------------------------------
 # Global state
 # ------------------------------------------------------------
@@ -33,6 +42,9 @@ proc canvas_y {y} { .c canvasy $y }
 proc get_dpi_scale {} {
     set dpi [tk scaling]
     return [expr {$dpi / 1.333}]
+}
+proc stroke_opts {} {
+    return [list -stroke $::colour -strokewidth $::thickness]
 }
 
 # ------------------------------------------------------------
@@ -73,7 +85,7 @@ proc create_ui {} {
     ttk::frame .cframe
     pack .cframe -side top -fill both -expand 1
 
-    canvas .c -background #2a2a2a -highlightthickness 0 \
+    tkp::canvas .c -background #2a2a2a -highlightthickness 0 \
         -xscrollcommand [list .hx set] \
         -yscrollcommand [list .hy set]
 
@@ -130,6 +142,39 @@ proc load_test_image {} {
 # ------------------------------------------------------------
 # Drawing
 # ------------------------------------------------------------
+proc stroke_opts {} {
+    return [list -stroke $::colour -strokewidth $::thickness]
+}
+
+proc draw_arrowhead_item {x2 y2 x1 y1} {
+    set dx [expr {$x2 - $x1}]
+    set dy [expr {$y2 - $y1}]
+    set len [expr {hypot($dx, $dy)}]
+    if {$len < 1.0} { return "" }
+
+    set ux [expr {$dx / $len}]
+    set uy [expr {$dy / $len}]
+
+    # Head size ≈ 3× line thickness
+    set size [expr {max(8.0, $::thickness * 3.0)}]
+
+    set bx [expr {$x2 - $ux * $size}]
+    set by [expr {$y2 - $uy * $size}]
+
+    set px [expr {-$uy}]
+    set py [expr {$ux}]
+    set half [expr {$size * 0.45}]
+
+    set x3 [expr {$bx + $px * $half}]
+    set y3 [expr {$by + $py * $half}]
+    set x4 [expr {$bx - $px * $half}]
+    set y4 [expr {$by - $py * $half}]
+
+    set path "M $x2 $y2 L $x3 $y3 L $x4 $y4 Z"
+    return [.c create path $path \
+        -fill $::colour -stroke $::colour -strokewidth 1 \
+        -tags temp]
+}
 proc start_draw {x y} {
     set ::drawing 1
     set ::start_x [canvas_x $x]
@@ -149,15 +194,24 @@ proc motion_draw {x y} {
 
     switch -- $::tool {
         arrow {
-            set ::temp_item [.c create line \
-                $::start_x $::start_y $cx $cy \
-                -fill $::colour -width $::thickness \
-                -arrow last -tags temp]
+            set coords [list $::start_x $::start_y $cx $cy]
+
+            # Shaft
+            set ::temp_item [.c create polyline $coords \
+                {*}[stroke_opts] \
+                -tags temp]
+
+            # Arrowhead
+            set arrowid [draw_arrowhead_item $cx $cy $::start_x $::start_y]
+            if {$arrowid ne ""} {
+                .c addtag temp withtag $arrowid
+            }
         }
         rect {
-            set ::temp_item [.c create rectangle \
+            set ::temp_item [.c create prect \
                 $::start_x $::start_y $cx $cy \
-                -outline $::colour -width $::thickness -tags temp]
+                {*}[stroke_opts] \
+                -tags temp]
         }
         pencil {
             if {$::temp_item eq ""} {
@@ -178,9 +232,13 @@ proc end_draw {x y} {
     if {!$::drawing} return
     set ::drawing 0
 
-    if {$::temp_item ne ""} {
-        .c itemconfigure $::temp_item -tags annotation
-        lappend ::undo_stack $::temp_item
+    # Promote every temporary item to a permanent annotation
+    set ids [.c find withtag temp]
+    if {[llength $ids] > 0} {
+        foreach id $ids {
+            .c itemconfigure $id -tags annotation
+            lappend ::undo_stack $id
+        }
         set ::temp_item ""
     }
 
