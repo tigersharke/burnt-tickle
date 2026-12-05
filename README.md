@@ -1,1 +1,25 @@
-Burnt-tickle is a very low dependency GUIfied screenshot tool with simple annotation editing features. It is constructed with tcl/tk and adopts tkpath. The intent is for a useful screenshot application that does not require the enormous dependency collection of Qt, nor require any wayland extensions, an essentially pure X11 (xlibre) tool. The primary desire is for it to function within FVWM 3.x and beyond, although it may be perfectly useful elsewhere. The concept is drawn from flameshot 12.0.1 which was the last version before excess features and Qt6 issues ended its desirability.
+# Burnt Tickle
+
+A lightweight screenshot and annotation tool written in Tcl/Tk (with tkpath).
+
+## Goals
+
+- Very low dependency footprint (no Qt)
+- Pure X11 focus (no Wayland requirements)
+- Useful annotation tools (arrows, rectangles, text, etc.)
+- Designed with FVWM 3.x in mind, but usable elsewhere
+- Inspired by the feature set of Flameshot 12.1.0 (before the heavier Qt6 era)
+
+## Status
+
+Early development. The interactive annotation canvas and export paths are still being built.
+
+## Requirements
+
+- Tcl/Tk 8.6 or 9.x
+- tkpath (will be vendored)
+- Optional: ImageMagick, scrot, Ghostscript (for higher-quality capture/export)
+
+## License
+
+BSD-2-Clause (see LICENSE)
