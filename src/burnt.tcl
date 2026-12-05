@@ -1,0 +1,439 @@
+#!/usr/bin/env tclsh
+# ============================================================
+# Burnt Tickle – annotation skeleton with PNG export
+# Complete working file – 2026-12-03
+# ============================================================
+
+package require Tk
+
+# ------------------------------------------------------------
+# Global state
+# ------------------------------------------------------------
+set ::app(name)        "Burnt Tickle"
+set ::app(version)     "0.0.3"
+
+set ::tool             "arrow"
+set ::colour           "#ff3333"
+set ::thickness        3
+set ::undo_stack       {}
+set ::drawing          0
+set ::start_x          0
+set ::start_y          0
+set ::temp_item        ""
+
+set ::img_width        1920
+set ::img_height       1080
+
+# ------------------------------------------------------------
+# Utility
+# ------------------------------------------------------------
+proc canvas_x {x} { .c canvasx $x }
+proc canvas_y {y} { .c canvasy $y }
+
+proc get_dpi_scale {} {
+    set dpi [tk scaling]
+    return [expr {$dpi / 1.333}]
+}
+
+# ------------------------------------------------------------
+# User interface
+# ------------------------------------------------------------
+proc create_ui {} {
+    wm title . "$::app(name) $::app(version)"
+    wm geometry . 1200x800
+
+    # Toolbar
+    ttk::frame .toolbar
+    pack .toolbar -side top -fill x -padx 4 -pady 4
+
+    foreach {t label} {
+        arrow   Arrow
+        rect    Rectangle
+        pencil  Pencil
+        text    Text
+    } {
+        ttk::button .toolbar.$t -text $label -command [list set_tool $t]
+        pack .toolbar.$t -side left -padx 2
+    }
+
+    ttk::button .toolbar.undo -text "Undo" -command undo_last
+    pack .toolbar.undo -side left -padx 8
+
+    ttk::label  .toolbar.cl -text "Colour:"
+    ttk::entry  .toolbar.colour -textvariable ::colour -width 10
+    ttk::label  .toolbar.tl -text "Width:"
+    ttk::spinbox .toolbar.thick -from 1 -to 20 -textvariable ::thickness -width 4
+
+    pack .toolbar.cl .toolbar.colour .toolbar.tl .toolbar.thick -side left -padx 3
+
+    ttk::button .toolbar.export -text "Export PNG" -command [list export_png]
+    pack .toolbar.export -side right -padx 6
+
+    # Canvas + scrollbars
+    ttk::frame .cframe
+    pack .cframe -side top -fill both -expand 1
+
+    canvas .c -background #2a2a2a -highlightthickness 0 \
+        -xscrollcommand [list .hx set] \
+        -yscrollcommand [list .hy set]
+
+    ttk::scrollbar .hx -orient horizontal -command [list .c xview]
+    ttk::scrollbar .hy -orient vertical   -command [list .c yview]
+
+    grid .c  -in .cframe -row 0 -column 0 -sticky nsew
+    grid .hx -in .cframe -row 1 -column 0 -sticky ew
+    grid .hy -in .cframe -row 0 -column 1 -sticky ns
+
+    grid rowconfigure    .cframe 0 -weight 1
+    grid columnconfigure .cframe 0 -weight 1
+
+    # Bindings
+    bind .c <ButtonPress-1>   { start_draw %x %y }
+    bind .c <B1-Motion>       { motion_draw %x %y }
+    bind .c <ButtonRelease-1> { end_draw %x %y }
+
+    bind . <Key-a> { set_tool arrow }
+    bind . <Key-r> { set_tool rect }
+    bind . <Key-p> { set_tool pencil }
+    bind . <Key-t> { set_tool text }
+    bind . <Control-z> undo_last
+    bind . <Control-s> { export_png }
+    bind . <Escape> {
+        set ::drawing 0
+        catch { .c delete $::temp_item }
+    }
+}
+
+proc set_tool {t} {
+    set ::tool $t
+    puts "Tool → $t"
+}
+
+# ------------------------------------------------------------
+# Test image
+# ------------------------------------------------------------
+proc load_test_image {} {
+    set w $::img_width
+    set h $::img_height
+
+    set img [image create photo -width $w -height $h]
+    $img put #1e1e2e -to 0 0 $w $h
+
+    .c create image 0 0 -image $img -anchor nw -tags baseimage
+    .c create text 30 30 \
+        -text "Burnt Tickle test canvas (${w}x${h}) – draw then Export PNG" \
+        -fill white -anchor nw -font {Sans 14} -tags guide
+
+    .c configure -scrollregion [list 0 0 $w $h]
+}
+
+# ------------------------------------------------------------
+# Drawing
+# ------------------------------------------------------------
+proc start_draw {x y} {
+    set ::drawing 1
+    set ::start_x [canvas_x $x]
+    set ::start_y [canvas_y $y]
+    set ::temp_item ""
+}
+
+proc motion_draw {x y} {
+    if {!$::drawing} return
+
+    set cx [canvas_x $x]
+    set cy [canvas_y $y]
+
+    if {$::temp_item ne ""} {
+        .c delete $::temp_item
+    }
+
+    switch -- $::tool {
+        arrow {
+            set ::temp_item [.c create line \
+                $::start_x $::start_y $cx $cy \
+                -fill $::colour -width $::thickness \
+                -arrow last -tags temp]
+        }
+        rect {
+            set ::temp_item [.c create rectangle \
+                $::start_x $::start_y $cx $cy \
+                -outline $::colour -width $::thickness -tags temp]
+        }
+        pencil {
+            if {$::temp_item eq ""} {
+                set ::temp_item [.c create line \
+                    $::start_x $::start_y $cx $cy \
+                    -fill $::colour -width $::thickness \
+                    -tags [list stroke temp]]
+            } else {
+                .c coords $::temp_item {*}[.c coords $::temp_item] $cx $cy
+            }
+            set ::start_x $cx
+            set ::start_y $cy
+        }
+    }
+}
+
+proc end_draw {x y} {
+    if {!$::drawing} return
+    set ::drawing 0
+
+    if {$::temp_item ne ""} {
+        .c itemconfigure $::temp_item -tags annotation
+        lappend ::undo_stack $::temp_item
+        set ::temp_item ""
+    }
+
+    if {$::tool eq "text"} {
+        set cx [canvas_x $x]
+        set cy [canvas_y $y]
+        set txt [simple_text_dialog]
+        if {$txt ne ""} {
+            set id [.c create text $cx $cy -text $txt \
+                -fill $::colour -anchor nw -font {Sans 14} \
+                -tags annotation]
+            lappend ::undo_stack $id
+        }
+    }
+}
+
+proc simple_text_dialog {} {
+    set ::text_result ""
+    set w .textdialog
+    catch {destroy $w}
+    toplevel $w
+    wm title $w "Text"
+    wm transient $w .
+    ttk::entry $w.e -textvariable ::text_result -width 40
+    pack $w.e -padx 10 -pady 10
+    bind $w.e <Return> { set ::text_done 1 }
+    ttk::button $w.ok -text OK -command { set ::text_done 1 }
+    pack $w.ok -pady 5
+    focus $w.e
+    grab $w
+    vwait ::text_done
+    grab release $w
+    destroy $w
+    return $::text_result
+}
+
+proc undo_last {} {
+    if {[llength $::undo_stack] == 0} return
+    set id [lindex $::undo_stack end]
+    set ::undo_stack [lrange $::undo_stack 0 end-1]
+    catch { .c delete $id }
+}
+
+# ------------------------------------------------------------
+# PNG Export with annotation rendering
+# ------------------------------------------------------------
+proc export_png {{filename ""}} {
+    puts "=== export_png called ==="
+
+    if {$filename eq ""} {
+        set filename [tk_getSaveFile \
+            -defaultextension .png \
+            -filetypes {{"PNG files" .png} {"All files" *}} \
+            -title "Export PNG – Burnt Tickle"]
+        puts "User chose: '$filename'"
+        if {$filename eq ""} {
+            puts "User cancelled the save dialog."
+            return
+        }
+    }
+
+    if {![string match -nocase *.png $filename]} {
+        append filename ".png"
+    }
+
+    set w $::img_width
+    set h $::img_height
+    puts "Creating photo ${w}x${h}"
+
+    set out [image create photo -width $w -height $h]
+
+    # Base image
+    set base [lindex [.c find withtag baseimage] 0]
+    if {$base ne ""} {
+        set baseimg [.c itemcget $base -image]
+        $out copy $baseimg
+        puts "Base image copied"
+    } else {
+        $out put #1e1e2e -to 0 0 $w $h
+    }
+
+    # Render annotations
+    set count 0
+    foreach id [.c find withtag annotation] {
+        set type [.c type $id]
+        switch -- $type {
+            line {
+                set coords [.c coords $id]
+                set fill   [.c itemcget $id -fill]
+                set width  [.c itemcget $id -width]
+                set arrow  [.c itemcget $id -arrow]
+
+                draw_line_on_photo $out $coords $fill $width
+
+                if {$arrow eq "last" || $arrow eq "both"} {
+                    set n [llength $coords]
+                    set x1 [lindex $coords end-3]
+                    set y1 [lindex $coords end-2]
+                    set x2 [lindex $coords end-1]
+                    set y2 [lindex $coords end]
+                    draw_arrowhead $out $x1 $y1 $x2 $y2 $fill $width
+                }
+                incr count
+            }
+            rectangle {
+                set coords [.c coords $id]
+                set outline [.c itemcget $id -outline]
+                set width   [.c itemcget $id -width]
+                draw_rect_on_photo $out $coords $outline $width
+                incr count
+            }
+            text {
+                puts "Skipping text item (not yet rendered to PNG)"
+            }
+            default {
+                puts "Unhandled type: $type"
+            }
+        }
+    }
+    puts "Rendered $count annotation items"
+
+    if {[catch {
+        $out write $filename -format png
+        puts "SUCCESS: wrote $filename"
+        tk_messageBox -icon info -title "Exported" \
+            -message "Saved to:\n$filename"
+    } err]} {
+        puts "ERROR: $err"
+        tk_messageBox -icon error -title "Export failed" -message $err
+    }
+
+    image delete $out
+}
+
+# Bresenham line
+proc bresenham_line {photo x1 y1 x2 y2 colour} {
+    set dx [expr {abs($x2 - $x1)}]
+    set dy [expr {abs($y2 - $y1)}]
+    set sx [expr {$x1 < $x2 ? 1 : -1}]
+    set sy [expr {$y1 < $y2 ? 1 : -1}]
+    set err [expr {$dx - $dy}]
+
+    while {1} {
+        $photo put $colour -to $x1 $y1
+        if {$x1 == $x2 && $y1 == $y2} break
+        set e2 [expr {2 * $err}]
+        if {$e2 > -$dy} {
+            set err [expr {$err - $dy}]
+            incr x1 $sx
+        }
+        if {$e2 < $dx} {
+            set err [expr {$err + $dx}]
+            incr y1 $sy
+        }
+    }
+}
+
+proc draw_line_on_photo {photo coords colour width} {
+    set n [llength $coords]
+    if {$n < 4} return
+
+    for {set i 0} {$i < $n - 2} {incr i 2} {
+        set x1 [expr {int([lindex $coords $i])}]
+        set y1 [expr {int([lindex $coords $i+1])}]
+        set x2 [expr {int([lindex $coords $i+2])}]
+        set y2 [expr {int([lindex $coords $i+3])}]
+        bresenham_line $photo $x1 $y1 $x2 $y2 $colour
+    }
+}
+
+# Arrowhead (filled triangle, ~3× line width)
+proc draw_arrowhead {photo x1 y1 x2 y2 colour width} {
+    set dx [expr {$x2 - $x1}]
+    set dy [expr {$y2 - $y1}]
+    set len [expr {hypot($dx, $dy)}]
+    if {$len < 1} return
+
+    set ux [expr {$dx / $len}]
+    set uy [expr {$dy / $len}]
+
+    set size [expr {max(8, $width * 3.0)}]
+
+    set bx [expr {$x2 - $ux * $size}]
+    set by [expr {$y2 - $uy * $size}]
+
+    set px [expr {-$uy}]
+    set py [expr {$ux}]
+
+    set half [expr {$size * 0.45}]
+    set x3 [expr {int($bx + $px * $half)}]
+    set y3 [expr {int($by + $py * $half)}]
+    set x4 [expr {int($bx - $px * $half)}]
+    set y4 [expr {int($by - $py * $half)}]
+
+    set x2i [expr {int($x2)}]
+    set y2i [expr {int($y2)}]
+
+    fill_triangle $photo $x2i $y2i $x3 $y3 $x4 $y4 $colour
+}
+
+proc fill_triangle {photo x1 y1 x2 y2 x3 y3 colour} {
+    set pts [list [list $x1 $y1] [list $x2 $y2] [list $x3 $y3]]
+    set pts [lsort -index 1 -integer $pts]
+    lassign [lindex $pts 0] x1 y1
+    lassign [lindex $pts 1] x2 y2
+    lassign [lindex $pts 2] x3 y3
+
+    for {set y $y1} {$y <= $y3} {incr y} {
+        set xa $x1
+        set xb $x1
+        if {$y3 != $y1} {
+            set xa [expr {$x1 + ($x3 - $x1) * ($y - $y1) / double($y3 - $y1)}]
+        }
+        if {$y < $y2} {
+            if {$y2 != $y1} {
+                set xb [expr {$x1 + ($x2 - $x1) * ($y - $y1) / double($y2 - $y1)}]
+            }
+        } else {
+            if {$y3 != $y2} {
+                set xb [expr {$x2 + ($x3 - $x2) * ($y - $y2) / double($y3 - $y2)}]
+            }
+        }
+        set xleft  [expr {int(min($xa, $xb))}]
+        set xright [expr {int(max($xa, $xb))}]
+        for {set x $xleft} {$x <= $xright} {incr x} {
+            $photo put $colour -to $x $y
+        }
+    }
+}
+
+proc draw_rect_on_photo {photo coords colour width} {
+    lassign $coords x1 y1 x2 y2
+    set x1 [expr {int($x1)}]
+    set y1 [expr {int($y1)}]
+    set x2 [expr {int($x2)}]
+    set y2 [expr {int($y2)}]
+
+    for {set x $x1} {$x <= $x2} {incr x} {
+        $photo put $colour -to $x $y1
+        $photo put $colour -to $x $y2
+    }
+    for {set y $y1} {$y <= $y2} {incr y} {
+        $photo put $colour -to $x1 $y
+        $photo put $colour -to $x2 $y
+    }
+}
+
+# ------------------------------------------------------------
+# Start
+# ------------------------------------------------------------
+create_ui
+load_test_image
+
+puts "Burnt Tickle $::app(version) ready."
+puts "Approximate DPI scale factor: [get_dpi_scale]"
+puts "Draw something, then click “Export PNG” or press Ctrl+S."
