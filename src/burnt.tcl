@@ -15,6 +15,12 @@ if {[file isdirectory $vendorDir]} {
 
 package require tkpath
 
+set appDir [file dirname [file normalize [info script]]]
+set rootDir [file normalize [file join $appDir ..]]
+if {[file readable [file join $rootDir config.tcl]]} {
+    source [file join $rootDir config.tcl]
+}
+
 # ------------------------------------------------------------
 # Global state
 # ------------------------------------------------------------
@@ -96,6 +102,21 @@ proc create_ui {} {
 
     pack .toolbar.cl .toolbar.color .toolbar.tl .toolbar.thickness .toolbar.tsl .toolbar.textsize .toolbar.tfl .toolbar.textfont -side left -padx 3
 
+ttk::button .toolbar.dbgtext -text "Debug text" -command {
+    puts "---- debug text ----"
+    puts "id=[winfo id .c]  geom=[winfo geometry .c]"
+    puts "rootx=[winfo rootx .c] rooty=[winfo rooty .c]"
+    puts "width=[winfo width .c] height=[winfo height .c]"
+    puts "toplevel id=[winfo id .]"
+    foreach id [.c find withtag annotation] {
+        puts "item $id type=[.c type $id] bbox=[.c bbox $id]"
+        catch {puts "  text=[.c itemcget $id -text]"}
+        catch {puts "  fill=[.c itemcget $id -fill]"}
+        catch {puts "  font=[.c itemcget $id -font]"}
+    }
+    puts "---- end debug ----"
+}
+    #pack .toolbar.dbgtext -side right -padx 6
     ttk::button .toolbar.export -text "Export PNG" -command [list export_png]
     pack .toolbar.export -side right -padx 6
 
@@ -388,25 +409,7 @@ proc undo_last {} {
 # ------------------------------------------------------------
 # PNG Export with annotation rendering
 # ------------------------------------------------------------
-proc export_png {{filename ""}} {
-    puts "=== export_png called ==="
-
-    if {$filename eq ""} {
-        set filename [tk_getSaveFile \
-            -defaultextension .png \
-            -filetypes {{"PNG files" .png} {"All files" *}} \
-            -title "Export PNG – Burnt Tickle"]
-        puts "User chose: '$filename'"
-        if {$filename eq ""} {
-            puts "User cancelled the save dialog."
-            return
-        }
-    }
-
-    if {![string match -nocase *.png $filename]} {
-        append filename ".png"
-    }
-
+proc export_png_fallback {filename} {
     set w $::img_width
     set h $::img_height
     puts "Creating photo ${w}x${h}"
@@ -474,6 +477,65 @@ proc export_png {{filename ""}} {
     }
 
     image delete $out
+}
+
+proc export_png {{filename ""}} {
+    puts "=== export_png called ==="
+
+    if {$filename eq ""} {
+        set filename [tk_getSaveFile \
+            -defaultextension .png \
+            -filetypes {{"PNG files" .png} {"All files" *}} \
+            -title "Export PNG - Burnt Tickle"]
+        puts "User chose: '$filename'"
+        if {$filename eq ""} {
+            puts "User cancelled the save dialog."
+            return
+        }
+    }
+
+    if {![string match -nocase *.png $filename]} {
+        append filename ".png"
+    }
+    update idletasks
+    update
+    set winId [winfo id .c]
+    set grabbed 0
+
+    # 1) ImageMagick import of the canvas – allow redraw to finish
+    after 100 {set ::_bt_grab_ready 1}
+    vwait ::_bt_grab_ready
+
+    if {[catch {exec import -window $winId $filename} err1] == 0} {
+        puts "SUCCESS (import): wrote $filename"
+        set grabbed 1
+    } else {
+        puts "import failed: $err1"
+    }
+
+    # 2) scrot only as backup (may still mishandle text on your setup)
+    if {!$grabbed} {
+        if {[catch {
+            raise .
+            focus -force .
+            update
+            exec scrot -u -o $filename
+        } err2] == 0} {
+            puts "SUCCESS (scrot): wrote $filename"
+            set grabbed 1
+        } else {
+            puts "scrot failed: $err2"
+        }
+    }
+
+    if {$grabbed} {
+        tk_messageBox -icon info -title "Exported" \
+            -message "Saved to:\n$filename"
+        return
+    }
+    # 3) Pure-Tk fallback
+    puts "Falling back to pure-Tk export..."
+    export_png_fallback $filename
 }
 
 # Bresenham line
