@@ -62,6 +62,8 @@ proc create_ui {} {
         arrow   Arrow
         rect    Rectangle
 		frect	FillRect
+		oval	Oval
+		foval	FillOval
         pencil  Pencil
         text    Text
     } {
@@ -198,6 +200,17 @@ proc start_draw {x y} {
     set ::temp_item ""
 }
 
+proc ellipse_path {x1 y1 x2 y2} {
+    set cx [expr {($x1 + $x2) / 2.0}]
+    set cy [expr {($y1 + $y2) / 2.0}]
+    set rx [expr {abs($x2 - $x1) / 2.0}]
+    set ry [expr {abs($y2 - $y1) / 2.0}]
+    # Approximate ellipse with a path (tkpath also accepts ellipse items in most builds)
+    return [list M $cx [expr {$cy - $ry}] \
+                 A $rx $ry 0 1 1 $cx [expr {$cy + $ry}] \
+                 A $rx $ry 0 1 1 $cx [expr {$cy - $ry}] Z]
+}
+
 proc motion_draw {x y} {
     if {!$::drawing} return
 
@@ -253,6 +266,19 @@ proc motion_draw {x y} {
         frect {
             set ::temp_item [.c create prect \
                 $::start_x $::start_y $cx $cy \
+                -fill $::color -stroke $::color \
+                -strokewidth 1 \
+                -tags temp]
+        }
+        oval {
+            set ::temp_item [.c create path \
+                [ellipse_path $::start_x $::start_y $cx $cy] \
+                {*}[stroke_opts] \
+                -tags temp]
+        }
+        foval {
+            set ::temp_item [.c create path \
+                [ellipse_path $::start_x $::start_y $cx $cy] \
                 -fill $::color -stroke $::color \
                 -strokewidth 1 \
                 -tags temp]
