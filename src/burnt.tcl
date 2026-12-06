@@ -61,6 +61,7 @@ proc create_ui {} {
     foreach {t label} {
         arrow   Arrow
         rect    Rectangle
+		frect	FillRect
         pencil  Pencil
         text    Text
     } {
@@ -74,9 +75,9 @@ proc create_ui {} {
     ttk::label  .toolbar.cl -text "Color:"
     ttk::entry  .toolbar.color -textvariable ::color -width 10
     ttk::label  .toolbar.tl -text "Width:"
-    ttk::spinbox .toolbar.thick -from 1 -to 20 -textvariable ::thickness -width 4
+    ttk::spinbox .toolbar.thickness -from 1 -to 20 -textvariable ::thickness -width 4
 
-    pack .toolbar.cl .toolbar.color .toolbar.tl .toolbar.thick -side left -padx 3
+    pack .toolbar.cl .toolbar.color .toolbar.tl .toolbar.thickness -side left -padx 3
 
     ttk::button .toolbar.export -text "Export PNG" -command [list export_png]
     pack .toolbar.export -side right -padx 6
@@ -119,6 +120,20 @@ proc create_ui {} {
 proc set_tool {t} {
     set ::tool $t
     puts "Tool → $t"
+	enforce_thickness_limits
+}
+
+proc enforce_thickness_limits {} {
+    if {$::tool eq "arrow"} {
+        if {$::thickness < 3} {
+            set ::thickness 3
+        }
+        # Optional: also raise the spinbox minimum while arrow is active
+        catch { .toolbar.thickness configure -from 3 }
+    } else {
+        # Other tools may go down to 1
+        catch { .toolbar.thickness configure -from 1 }
+    }
 }
 
 # ------------------------------------------------------------
@@ -233,6 +248,13 @@ proc motion_draw {x y} {
             set ::temp_item [.c create prect \
                 $::start_x $::start_y $cx $cy \
                 {*}[stroke_opts] \
+                -tags temp]
+        }
+        frect {
+            set ::temp_item [.c create prect \
+                $::start_x $::start_y $cx $cy \
+                -fill $::color -stroke $::color \
+                -strokewidth 1 \
                 -tags temp]
         }
         pencil {
