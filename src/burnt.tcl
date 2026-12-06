@@ -30,6 +30,11 @@ set ::start_x          0
 set ::start_y          0
 set ::temp_item        ""
 
+set ::text_size 14
+set ::text_font "Sans"
+# Optional short list for a menu later:
+set ::text_fonts {Bangers Chewy Times Sans}
+
 set ::highlight_color "#FFFF00"   ;# yellow
 set ::highlight_opacity 0.35
 
@@ -69,7 +74,6 @@ proc create_ui {} {
 		oval	Oval
 		foval	FillOval
 		hoval	HighOval
-        pencil  Pencil
         text    Text
     } {
         ttk::button .toolbar.$t -text $label -command [list set_tool $t]
@@ -84,7 +88,13 @@ proc create_ui {} {
     ttk::label  .toolbar.tl -text "Width:"
     ttk::spinbox .toolbar.thickness -from 1 -to 20 -textvariable ::thickness -width 4
 
-    pack .toolbar.cl .toolbar.color .toolbar.tl .toolbar.thickness -side left -padx 3
+    ttk::label  .toolbar.tsl -text "Size:"
+	ttk::spinbox .toolbar.textsize -from 8 -to 72 -textvariable ::text_size -width 4
+
+    ttk::label  .toolbar.tfl -text "Font:"
+	ttk::combobox .toolbar.textfont -values {Bangers Chewy Times Sans} -textvariable ::text_font -width 12 
+
+    pack .toolbar.cl .toolbar.color .toolbar.tl .toolbar.thickness .toolbar.tsl .toolbar.textsize .toolbar.tfl .toolbar.textfont -side left -padx 3
 
     ttk::button .toolbar.export -text "Export PNG" -command [list export_png]
     pack .toolbar.export -side right -padx 6
@@ -339,7 +349,8 @@ proc end_draw {x y} {
         set txt [simple_text_dialog]
         if {$txt ne ""} {
             set id [.c create text $cx $cy -text $txt \
-                -fill $::color -anchor nw -font {Sans 14} \
+                -fill $::color -anchor nw \
+				 -font [list $::text_font $::text_size] \
                 -tags annotation]
             lappend ::undo_stack $id
         }
@@ -354,7 +365,8 @@ proc simple_text_dialog {} {
     wm title $w "Text"
     wm transient $w .
     ttk::entry $w.e -textvariable ::text_result -width 40
-    pack $w.e -padx 10 -pady 10
+    pack $w.e -padx 10 -pady 5
+
     bind $w.e <Return> { set ::text_done 1 }
     ttk::button $w.ok -text OK -command { set ::text_done 1 }
     pack $w.ok -pady 5
