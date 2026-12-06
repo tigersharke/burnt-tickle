@@ -22,7 +22,7 @@ set ::app(name)        "Burnt Tickle"
 set ::app(version)     "0.0.3"
 
 set ::tool             "arrow"
-set ::colour           "#ff3333"
+set ::color           "#ff3333"
 set ::thickness        3
 set ::undo_stack       {}
 set ::drawing          0
@@ -44,7 +44,7 @@ proc get_dpi_scale {} {
     return [expr {$dpi / 1.333}]
 }
 proc stroke_opts {} {
-    return [list -stroke $::colour -strokewidth $::thickness]
+    return [list -stroke $::color -strokewidth $::thickness]
 }
 
 # ------------------------------------------------------------
@@ -71,12 +71,12 @@ proc create_ui {} {
     ttk::button .toolbar.undo -text "Undo" -command undo_last
     pack .toolbar.undo -side left -padx 8
 
-    ttk::label  .toolbar.cl -text "Colour:"
-    ttk::entry  .toolbar.colour -textvariable ::colour -width 10
+    ttk::label  .toolbar.cl -text "Color:"
+    ttk::entry  .toolbar.color -textvariable ::color -width 10
     ttk::label  .toolbar.tl -text "Width:"
     ttk::spinbox .toolbar.thick -from 1 -to 20 -textvariable ::thickness -width 4
 
-    pack .toolbar.cl .toolbar.colour .toolbar.tl .toolbar.thick -side left -padx 3
+    pack .toolbar.cl .toolbar.color .toolbar.tl .toolbar.thick -side left -padx 3
 
     ttk::button .toolbar.export -text "Export PNG" -command [list export_png]
     pack .toolbar.export -side right -padx 6
@@ -143,7 +143,7 @@ proc load_test_image {} {
 # Drawing
 # ------------------------------------------------------------
 proc stroke_opts {} {
-    return [list -stroke $::colour -strokewidth $::thickness]
+    return [list -stroke $::color -strokewidth $::thickness]
 }
 
 proc draw_arrowhead_item {x2 y2 x1 y1} {
@@ -172,9 +172,10 @@ proc draw_arrowhead_item {x2 y2 x1 y1} {
 
     set path "M $x2 $y2 L $x3 $y3 L $x4 $y4 Z"
     return [.c create path $path \
-        -fill $::colour -stroke $::colour -strokewidth 1 \
+        -fill $::color -stroke $::color -strokewidth 1 \
         -tags temp]
 }
+
 proc start_draw {x y} {
     set ::drawing 1
     set ::start_x [canvas_x $x]
@@ -189,19 +190,40 @@ proc motion_draw {x y} {
     set cy [canvas_y $y]
 
     if {$::temp_item ne ""} {
-        .c delete $::temp_item
+    # Delete every temporary item from the previous motion event
+    .c delete temp
+    set ::temp_item ""
     }
 
     switch -- $::tool {
         arrow {
-            set coords [list $::start_x $::start_y $cx $cy]
+            # Calculate where the shaft should end (base of the arrowhead)
+            set dx [expr {$cx - $::start_x}]
+            set dy [expr {$cy - $::start_y}]
+            set len [expr {hypot($dx, $dy)}]
 
-            # Shaft
+            if {$len > 1.0} {
+                set ux [expr {$dx / $len}]
+                set uy [expr {$dy / $len}]
+
+                # Same size rule used by the arrowhead
+                set size [expr {max(8.0, $::thickness * 3.0)}]
+
+                # Point at the base of the triangle
+                set bx [expr {$cx - $ux * $size}]
+                set by [expr {$cy - $uy * $size}]
+
+                set coords [list $::start_x $::start_y $bx $by]
+            } else {
+                set coords [list $::start_x $::start_y $cx $cy]
+            }
+
+            # Shaft (stops at the base of the head)
             set ::temp_item [.c create polyline $coords \
                 {*}[stroke_opts] \
                 -tags temp]
 
-            # Arrowhead
+            # Arrowhead (tip still at the real end point)
             set arrowid [draw_arrowhead_item $cx $cy $::start_x $::start_y]
             if {$arrowid ne ""} {
                 .c addtag temp withtag $arrowid
@@ -217,7 +239,7 @@ proc motion_draw {x y} {
             if {$::temp_item eq ""} {
                 set ::temp_item [.c create line \
                     $::start_x $::start_y $cx $cy \
-                    -fill $::colour -width $::thickness \
+                    -fill $::color -width $::thickness \
                     -tags [list stroke temp]]
             } else {
                 .c coords $::temp_item {*}[.c coords $::temp_item] $cx $cy
@@ -248,7 +270,7 @@ proc end_draw {x y} {
         set txt [simple_text_dialog]
         if {$txt ne ""} {
             set id [.c create text $cx $cy -text $txt \
-                -fill $::colour -anchor nw -font {Sans 14} \
+                -fill $::color -anchor nw -font {Sans 14} \
                 -tags annotation]
             lappend ::undo_stack $id
         }
@@ -374,7 +396,7 @@ proc export_png {{filename ""}} {
 }
 
 # Bresenham line
-proc bresenham_line {photo x1 y1 x2 y2 colour} {
+proc bresenham_line {photo x1 y1 x2 y2 color} {
     set dx [expr {abs($x2 - $x1)}]
     set dy [expr {abs($y2 - $y1)}]
     set sx [expr {$x1 < $x2 ? 1 : -1}]
@@ -382,7 +404,7 @@ proc bresenham_line {photo x1 y1 x2 y2 colour} {
     set err [expr {$dx - $dy}]
 
     while {1} {
-        $photo put $colour -to $x1 $y1
+        $photo put $color -to $x1 $y1
         if {$x1 == $x2 && $y1 == $y2} break
         set e2 [expr {2 * $err}]
         if {$e2 > -$dy} {
@@ -396,7 +418,7 @@ proc bresenham_line {photo x1 y1 x2 y2 colour} {
     }
 }
 
-proc draw_line_on_photo {photo coords colour width} {
+proc draw_line_on_photo {photo coords color width} {
     set n [llength $coords]
     if {$n < 4} return
 
@@ -405,12 +427,12 @@ proc draw_line_on_photo {photo coords colour width} {
         set y1 [expr {int([lindex $coords $i+1])}]
         set x2 [expr {int([lindex $coords $i+2])}]
         set y2 [expr {int([lindex $coords $i+3])}]
-        bresenham_line $photo $x1 $y1 $x2 $y2 $colour
+        bresenham_line $photo $x1 $y1 $x2 $y2 $color
     }
 }
 
 # Arrowhead (filled triangle, ~3× line width)
-proc draw_arrowhead {photo x1 y1 x2 y2 colour width} {
+proc draw_arrowhead {photo x1 y1 x2 y2 color width} {
     set dx [expr {$x2 - $x1}]
     set dy [expr {$y2 - $y1}]
     set len [expr {hypot($dx, $dy)}]
@@ -436,10 +458,10 @@ proc draw_arrowhead {photo x1 y1 x2 y2 colour width} {
     set x2i [expr {int($x2)}]
     set y2i [expr {int($y2)}]
 
-    fill_triangle $photo $x2i $y2i $x3 $y3 $x4 $y4 $colour
+    fill_triangle $photo $x2i $y2i $x3 $y3 $x4 $y4 $color
 }
 
-proc fill_triangle {photo x1 y1 x2 y2 x3 y3 colour} {
+proc fill_triangle {photo x1 y1 x2 y2 x3 y3 color} {
     set pts [list [list $x1 $y1] [list $x2 $y2] [list $x3 $y3]]
     set pts [lsort -index 1 -integer $pts]
     lassign [lindex $pts 0] x1 y1
@@ -464,12 +486,12 @@ proc fill_triangle {photo x1 y1 x2 y2 x3 y3 colour} {
         set xleft  [expr {int(min($xa, $xb))}]
         set xright [expr {int(max($xa, $xb))}]
         for {set x $xleft} {$x <= $xright} {incr x} {
-            $photo put $colour -to $x $y
+            $photo put $color -to $x $y
         }
     }
 }
 
-proc draw_rect_on_photo {photo coords colour width} {
+proc draw_rect_on_photo {photo coords color width} {
     lassign $coords x1 y1 x2 y2
     set x1 [expr {int($x1)}]
     set y1 [expr {int($y1)}]
@@ -477,12 +499,12 @@ proc draw_rect_on_photo {photo coords colour width} {
     set y2 [expr {int($y2)}]
 
     for {set x $x1} {$x <= $x2} {incr x} {
-        $photo put $colour -to $x $y1
-        $photo put $colour -to $x $y2
+        $photo put $color -to $x $y1
+        $photo put $color -to $x $y2
     }
     for {set y $y1} {$y <= $y2} {incr y} {
-        $photo put $colour -to $x1 $y
-        $photo put $colour -to $x2 $y
+        $photo put $color -to $x1 $y
+        $photo put $color -to $x2 $y
     }
 }
 
