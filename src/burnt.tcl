@@ -30,6 +30,9 @@ set ::start_x          0
 set ::start_y          0
 set ::temp_item        ""
 
+set ::highlight_color "#FFFF00"   ;# yellow
+set ::highlight_opacity 0.35
+
 set ::img_width        1920
 set ::img_height       1080
 
@@ -62,8 +65,10 @@ proc create_ui {} {
         arrow   Arrow
         rect    Rectangle
 		frect	FillRect
+		hrect	HighRect
 		oval	Oval
 		foval	FillOval
+		hoval	HighOval
         pencil  Pencil
         text    Text
     } {
@@ -270,6 +275,14 @@ proc motion_draw {x y} {
                 -strokewidth 1 \
                 -tags temp]
         }
+        hrect {
+            set ::temp_item [.c create prect \
+                $::start_x $::start_y $cx $cy \
+                -fill $::highlight_color \
+                -fillopacity $::highlight_opacity \
+                -stroke "" \
+                -tags temp]
+        }
         oval {
             set ::temp_item [.c create path \
                 [ellipse_path $::start_x $::start_y $cx $cy] \
@@ -281,6 +294,14 @@ proc motion_draw {x y} {
                 [ellipse_path $::start_x $::start_y $cx $cy] \
                 -fill $::color -stroke $::color \
                 -strokewidth 1 \
+                -tags temp]
+        }
+        hoval {
+            set ::temp_item [.c create path \
+                [ellipse_path $::start_x $::start_y $cx $cy] \
+                -fill $::highlight_color \
+                -fillopacity $::highlight_opacity \
+				-stroke "" \
                 -tags temp]
         }
         pencil {
