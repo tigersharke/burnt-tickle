@@ -47,6 +47,10 @@ set ::highlight_opacity 0.35
 set ::img_width        1920
 set ::img_height       1080
 
+set ::pending_text_x {}
+set ::pending_text_y {}
+set ::text_entry_value ""
+
 # ------------------------------------------------------------
 # Utility
 # ------------------------------------------------------------
@@ -244,6 +248,11 @@ proc create_ui {} {
     ttk::combobox .style.textfont \
         -values [merged_text_fonts] \
         -textvariable ::text_font -width 12
+    ttk::label .style.tel -text "Text:"
+    ttk::entry .style.textentry -textvariable ::text_entry_value -width 32
+    ttk::button .style.textplace -text "Place text" -command place_pending_text
+
+    pack .style.tel .style.textentry .style.textplace -side left -padx 3
 
     pack .style.cl .style.color .style.tl .style.thickness \
          .style.tsl .style.textsize .style.tfl .style.textfont \
@@ -281,6 +290,7 @@ proc create_ui {} {
         set ::drawing 0
         catch { .c delete $::temp_item }
     }
+    bind .style.textentry <Return> { place_pending_text }
 }
 
 proc set_tool {t} {
@@ -300,6 +310,25 @@ proc enforce_thickness_limits {} {
         # Other tools may go down to 1
         catch { .toolbar.thickness configure -from 1 }
     }
+}
+
+proc place_pending_text {} {
+    set txt [string trim $::text_entry_value]
+    if {$txt eq ""} { return }
+    if {$::pending_text_x eq "" || $::pending_text_y eq ""} {
+        tk_messageBox -icon info -title "Text" \
+            -message "Click on the image first to choose where the text goes."
+        return
+    }
+
+    set id [create_annotation_text $::pending_text_x $::pending_text_y $txt]
+    if {$id ne ""} {
+        lappend ::undo_stack $id
+    }
+
+    set ::text_entry_value ""
+    # Keep position so the user can place another string nearby, or clear:
+    # set ::pending_text_x {}; set ::pending_text_y {}
 }
 
 # ------------------------------------------------------------
@@ -514,16 +543,13 @@ proc end_draw {x y} {
     }
 
     if {$::tool eq "text"} {
-        set cx [canvas_x $x]
-        set cy [canvas_y $y]
-        set txt [simple_text_dialog]
-        if {$txt ne ""} {
-            set id [create_annotation_text $cx $cy $txt] 
-			if {$id ne ""} {
-            	lappend ::undo_stack $id
-        	}
-    	}
-	}
+        set ::pending_text_x [canvas_x $x]
+        set ::pending_text_y [canvas_y $y]
+        focus .style.textentry
+        # optional: select any existing draft text
+        .style.textentry selection range 0 end
+        return
+    }
 }
 
 proc create_annotation_text {x y txt} {
@@ -560,27 +586,6 @@ proc create_annotation_text {x y txt} {
     # Store the logical text (without padding spaces) if you need it later
     .c addtag textannot withtag $id
     return $id
-}
-
-proc simple_text_dialog {} {
-    set ::text_result ""
-    set w .textdialog
-    catch {destroy $w}
-    toplevel $w
-    wm title $w "Text"
-    wm transient $w .
-    ttk::entry $w.e -textvariable ::text_result -width 40
-    pack $w.e -padx 10 -pady 5
-
-    bind $w.e <Return> { set ::text_done 1 }
-    ttk::button $w.ok -text OK -command { set ::text_done 1 }
-    pack $w.ok -pady 5
-    focus $w.e
-    grab $w
-    vwait ::text_done
-    grab release $w
-    destroy $w
-    return $::text_result
 }
 
 proc undo_last {} {
