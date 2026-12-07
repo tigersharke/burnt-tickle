@@ -190,6 +190,45 @@ proc capture_region {} {
 
     load_image_file $tmp
 }
+proc clear_text_preview {} {
+    .c delete text_preview
+}
+proc show_text_preview {x y} {
+    clear_text_preview
+
+    set fnt [list $::text_font $::text_size]
+    set sample [string trim $::text_entry_value]
+    if {$sample eq ""} {
+        set sample "Text"
+    }
+
+    set tw [font measure $fnt $sample]
+    set th [font metrics $fnt -linespace]
+    set pad [expr {max(4, int($::text_size * 0.45))}]
+    set tw [expr {$tw + $pad}]
+
+    set x2 [expr {$x + $tw}]
+    set y2 [expr {$y + $th}]
+
+    # Box (stand-in for future marching ants / rotation handle)
+    .c create prect $x $y $x2 $y2 \
+        -stroke #00ccff -strokewidth 1 \
+        -fill "" \
+        -tags text_preview
+
+    # Baseline / insert cue
+    .c create polyline [list $x $y2 $x2 $y2] \
+        -stroke #00ccff -strokewidth 1 \
+        -tags text_preview
+
+    # Optional: faint sample so placement is obvious
+    .c create text $x $y \
+        -text $sample \
+        -fill #00ccff \
+        -anchor nw \
+        -font $fnt \
+        -tags text_preview
+}
 # ------------------------------------------------------------
 # User interface
 # ------------------------------------------------------------
@@ -291,10 +330,18 @@ proc create_ui {} {
         catch { .c delete $::temp_item }
     }
     bind .style.textentry <Return> { place_pending_text }
+	bind .style.textentry <KeyRelease> {
+   		 if {$::tool eq "text" && $::pending_text_x ne ""} {
+   		     show_text_preview $::pending_text_x $::pending_text_y
+   		 }
+	}
 }
 
 proc set_tool {t} {
     set ::tool $t
+    if {$t ne "text"} {
+        clear_text_preview
+    }
     puts "Tool → $t"
 	enforce_thickness_limits
 }
@@ -313,6 +360,7 @@ proc enforce_thickness_limits {} {
 }
 
 proc place_pending_text {} {
+	clear_text_preview
     set txt [string trim $::text_entry_value]
     if {$txt eq ""} { return }
     if {$::pending_text_x eq "" || $::pending_text_y eq ""} {
@@ -545,6 +593,7 @@ proc end_draw {x y} {
     if {$::tool eq "text"} {
         set ::pending_text_x [canvas_x $x]
         set ::pending_text_y [canvas_y $y]
+		show_text_preview $::pending_text_x $::pending_text_y
         focus .style.textentry
         # optional: select any existing draft text
         .style.textentry selection range 0 end
@@ -686,6 +735,7 @@ proc export_png {{filename ""}} {
     if {![string match -nocase *.png $filename]} {
         append filename ".png"
     }
+    clear_text_preview
     update idletasks
     update
     set winId [winfo id .c]
