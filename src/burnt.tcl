@@ -60,7 +60,57 @@ proc get_dpi_scale {} {
 proc stroke_opts {} {
     return [list -stroke $::color -strokewidth $::thickness]
 }
+proc capture_fullscreen {} {
+    update idletasks
 
+    set sw [winfo screenwidth .]
+    set sh [winfo screenheight .]
+    puts "Target fullscreen: ${sw}x${sh}"
+
+    wm withdraw .
+    update
+    after 300 {set ::_bt_cap_ready 1}
+    vwait ::_bt_cap_ready
+
+    set tmp /tmp/burnt-tickle-capture.png
+    catch {file delete -force $tmp}
+
+    set ok 0
+
+    # Prefer ImageMagick root window (explicit)
+    if {[catch {
+        exec import -window root -crop ${sw}x${sh}+0+0 $tmp
+    } err1] == 0 && [file exists $tmp]} {
+        set ok 1
+        puts "capture via import root"
+    } else {
+        puts "import root failed: $err1"
+        # scrot full screen, overwrite
+        if {[catch {exec scrot -o $tmp} err2] == 0 && [file exists $tmp]} {
+            set ok 1
+            puts "capture via scrot"
+        } else {
+            puts "scrot failed: $err2"
+        }
+    }
+
+    wm deiconify .
+    raise .
+    update
+
+    if {!$ok} {
+        tk_messageBox -icon error -title "Capture failed" \
+            -message "Could not capture the screen."
+        return
+    }
+
+    # Report actual file size
+    set probe [image create photo -file $tmp]
+    puts "Captured file: [$probe cget -width]x[$probe cget -height]"
+    image delete $probe
+
+    load_image_file $tmp
+}
 # ------------------------------------------------------------
 # User interface
 # ------------------------------------------------------------
@@ -102,6 +152,9 @@ proc create_ui {} {
 
     pack .toolbar.cl .toolbar.color .toolbar.tl .toolbar.thickness .toolbar.tsl .toolbar.textsize .toolbar.tfl .toolbar.textfont -side left -padx 3
 
+ttk::button .toolbar.capture -text "Capture" -command capture_fullscreen
+    pack .toolbar.capture -side right -padx 6
+
 ttk::button .toolbar.dbgtext -text "Debug text" -command {
     puts "---- debug text ----"
     puts "id=[winfo id .c]  geom=[winfo geometry .c]"
@@ -116,7 +169,6 @@ ttk::button .toolbar.dbgtext -text "Debug text" -command {
     }
     puts "---- end debug ----"
 }
-    #pack .toolbar.dbgtext -side right -padx 6
     ttk::button .toolbar.export -text "Export PNG" -command [list export_png]
     pack .toolbar.export -side right -padx 6
 
@@ -177,6 +229,27 @@ proc enforce_thickness_limits {} {
 # ------------------------------------------------------------
 # Test image
 # ------------------------------------------------------------
+proc load_image_file {path} {
+    if {![file readable $path]} {
+        tk_messageBox -icon error -title "Load failed" \
+            -message "Cannot read image:\n$path"
+        return
+    }
+
+    # Clear previous base + guide + annotations
+    .c delete baseimage guide annotation
+    set ::undo_stack {}
+    set ::temp_item ""
+
+    set img [image create photo -file $path]
+    set ::img_width  [$img cget -width]
+    set ::img_height [$img cget -height]
+
+    .c create image 0 0 -image $img -anchor nw -tags baseimage
+    .c configure -scrollregion [list 0 0 $::img_width $::img_height]
+
+    puts "Loaded image $path (${::img_width}x${::img_height})"
+}
 proc load_test_image {} {
     set w $::img_width
     set h $::img_height
