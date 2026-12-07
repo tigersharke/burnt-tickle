@@ -111,6 +111,49 @@ proc capture_fullscreen {} {
 
     load_image_file $tmp
 }
+proc capture_region {} {
+    update idletasks
+
+    wm withdraw .
+    update
+    after 200 {set ::_bt_cap_ready 1}
+    vwait ::_bt_cap_ready
+
+    set tmp /tmp/burnt-tickle-region.png
+    catch {file delete -force $tmp}
+
+    set ok 0
+    # Interactive region (click-drag on the desktop)
+    if {[catch {exec scrot -s -o $tmp} err1] == 0 && [file exists $tmp]} {
+        set ok 1
+        puts "region capture via scrot -s"
+    } else {
+        puts "scrot -s failed: $err1"
+        # Fallback: ImageMagick rubber-band on root
+        if {[catch {exec import $tmp} err2] == 0 && [file exists $tmp]} {
+            set ok 1
+            puts "region capture via import"
+        } else {
+            puts "import region failed: $err2"
+        }
+    }
+
+    wm deiconify .
+    raise .
+    update
+
+    if {!$ok || ![file exists $tmp]} {
+        tk_messageBox -icon error -title "Capture failed" \
+            -message "Region capture cancelled or failed."
+        return
+    }
+
+    set probe [image create photo -file $tmp]
+    puts "Region file: [$probe cget -width]x[$probe cget -height]"
+    image delete $probe
+
+    load_image_file $tmp
+}
 # ------------------------------------------------------------
 # User interface
 # ------------------------------------------------------------
@@ -119,59 +162,60 @@ proc create_ui {} {
     wm geometry . 1200x800
 
     # Toolbar
+    # Row 1: capture + file actions
     ttk::frame .toolbar
-    pack .toolbar -side top -fill x -padx 4 -pady 4
+    pack .toolbar -side top -fill x -padx 4 -pady 2
+
+    ttk::button .toolbar.capfull -text "Capture screen" \
+        -command capture_fullscreen
+    ttk::button .toolbar.capreg  -text "Capture region" \
+        -command capture_region
+    ttk::button .toolbar.export  -text "Save PNG" \
+        -command export_png
+    ttk::button .toolbar.undo    -text "Undo" \
+        -command undo_last
+
+    pack .toolbar.capfull .toolbar.capreg -side left -padx 2
+    pack .toolbar.export .toolbar.undo -side right -padx 4
+
+    # Row 2: drawing tools
+    ttk::frame .tools
+    pack .tools -side top -fill x -padx 4 -pady 2
 
     foreach {t label} {
-        arrow   Arrow
-        rect    Rectangle
-		frect	FillRect
-		hrect	HighRect
-		oval	Oval
-		foval	FillOval
-		hoval	HighOval
-        text    Text
+        arrow  Arrow
+        rect   Outline rect
+        frect  Filled rect
+        hrect  Highlight rect
+        oval   Outline oval
+        foval  Filled oval
+        hoval  Highlight oval
+        text   Text
     } {
-        ttk::button .toolbar.$t -text $label -command [list set_tool $t]
-        pack .toolbar.$t -side left -padx 2
+        ttk::button .tools.$t -text $label -command [list set_tool $t]
+        pack .tools.$t -side left -padx 2
     }
 
-    ttk::button .toolbar.undo -text "Undo" -command undo_last
-    pack .toolbar.undo -side left -padx 8
+    # Row 3: style controls
+    ttk::frame .style
+    pack .style -side top -fill x -padx 4 -pady 2
 
-    ttk::label  .toolbar.cl -text "Color:"
-    ttk::entry  .toolbar.color -textvariable ::color -width 10
-    ttk::label  .toolbar.tl -text "Width:"
-    ttk::spinbox .toolbar.thickness -from 1 -to 20 -textvariable ::thickness -width 4
+    ttk::label  .style.cl -text "Color:"
+    ttk::entry  .style.color -textvariable ::color -width 10
+    ttk::label  .style.tl -text "Line width:"
+    ttk::spinbox .style.thickness -from 1 -to 20 \
+        -textvariable ::thickness -width 4
+    ttk::label  .style.tsl -text "Text size:"
+    ttk::spinbox .style.textsize -from 8 -to 72 \
+        -textvariable ::text_size -width 4
+    ttk::label  .style.tfl -text "Font:"
+    ttk::combobox .style.textfont \
+        -values {Bangers Chewy Times Sans} \
+        -textvariable ::text_font -width 12
 
-    ttk::label  .toolbar.tsl -text "Size:"
-	ttk::spinbox .toolbar.textsize -from 8 -to 72 -textvariable ::text_size -width 4
-
-    ttk::label  .toolbar.tfl -text "Font:"
-	ttk::combobox .toolbar.textfont -values {Bangers Chewy Times Sans} -textvariable ::text_font -width 12 
-
-    pack .toolbar.cl .toolbar.color .toolbar.tl .toolbar.thickness .toolbar.tsl .toolbar.textsize .toolbar.tfl .toolbar.textfont -side left -padx 3
-
-ttk::button .toolbar.capture -text "Capture" -command capture_fullscreen
-    pack .toolbar.capture -side right -padx 6
-
-ttk::button .toolbar.dbgtext -text "Debug text" -command {
-    puts "---- debug text ----"
-    puts "id=[winfo id .c]  geom=[winfo geometry .c]"
-    puts "rootx=[winfo rootx .c] rooty=[winfo rooty .c]"
-    puts "width=[winfo width .c] height=[winfo height .c]"
-    puts "toplevel id=[winfo id .]"
-    foreach id [.c find withtag annotation] {
-        puts "item $id type=[.c type $id] bbox=[.c bbox $id]"
-        catch {puts "  text=[.c itemcget $id -text]"}
-        catch {puts "  fill=[.c itemcget $id -fill]"}
-        catch {puts "  font=[.c itemcget $id -font]"}
-    }
-    puts "---- end debug ----"
-}
-    ttk::button .toolbar.export -text "Export PNG" -command [list export_png]
-    pack .toolbar.export -side right -padx 6
-
+    pack .style.cl .style.color .style.tl .style.thickness \
+         .style.tsl .style.textsize .style.tfl .style.textfont \
+         -side left -padx 3
     # Canvas + scrollbars
     ttk::frame .cframe
     pack .cframe -side top -fill both -expand 1
