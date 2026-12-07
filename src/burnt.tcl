@@ -38,8 +38,8 @@ set ::temp_item        ""
 
 set ::text_size 14
 set ::text_font "Sans"
-# Optional short list for a menu later:
-set ::text_fonts {Bangers Chewy Times Sans}
+
+set ::text_fonts_default {Bangers Chewy Times Sans}
 
 set ::highlight_color "#FFFF00"   ;# yellow
 set ::highlight_opacity 0.35
@@ -50,6 +50,38 @@ set ::img_height       1080
 # ------------------------------------------------------------
 # Utility
 # ------------------------------------------------------------
+proc load_extra_fonts {} {
+    set extras {}
+    set candidates [list \
+        [file join $::env(HOME) .config burnt-tickle fonts.conf] \
+        [file join [file dirname [file normalize [info script]]] burnt-tickle-fonts.conf] \
+    ]
+    foreach path $candidates {
+        if {![file readable $path]} continue
+        set fh [open $path r]
+        while {[gets $fh line] >= 0} {
+            set line [string trim $line]
+            if {$line eq "" || [string match "#*" $line]} continue
+            foreach name $line {
+                if {$name ne ""} { lappend extras $name }
+            }
+        }
+        close $fh
+        break
+    }
+    return $extras
+}
+
+proc merged_text_fonts {} {
+    set out $::text_fonts_default
+    foreach f [load_extra_fonts] {
+        if {$f ni $out} {
+            lappend out $f
+        }
+    }
+    return $out
+}
+
 proc canvas_x {x} { .c canvasx $x }
 proc canvas_y {y} { .c canvasy $y }
 
@@ -184,12 +216,12 @@ proc create_ui {} {
 
     foreach {t label} {
         arrow  Arrow
-        rect   Outline rect
-        frect  Filled rect
-        hrect  Highlight rect
-        oval   Outline oval
-        foval  Filled oval
-        hoval  Highlight oval
+        rect   {Outline rect}
+        frect  {Filled rect}
+        hrect  {Highlight rect}
+        oval   {Outline oval}
+        foval  {Filled oval}
+        hoval  {Highlight oval}
         text   Text
     } {
         ttk::button .tools.$t -text $label -command [list set_tool $t]
@@ -210,7 +242,7 @@ proc create_ui {} {
         -textvariable ::text_size -width 4
     ttk::label  .style.tfl -text "Font:"
     ttk::combobox .style.textfont \
-        -values {Bangers Chewy Times Sans} \
+        -values [merged_text_fonts] \
         -textvariable ::text_font -width 12
 
     pack .style.cl .style.color .style.tl .style.thickness \
@@ -486,13 +518,48 @@ proc end_draw {x y} {
         set cy [canvas_y $y]
         set txt [simple_text_dialog]
         if {$txt ne ""} {
-            set id [.c create text $cx $cy -text $txt \
-                -fill $::color -anchor nw \
-				 -font [list $::text_font $::text_size] \
-                -tags annotation]
-            lappend ::undo_stack $id
-        }
+            set id [create_annotation_text $cx $cy $txt] 
+			if {$id ne ""} {
+            	lappend ::undo_stack $id
+        	}
+    	}
+	}
+}
+
+proc create_annotation_text {x y txt} {
+    set fnt [list $::text_font $::text_size]
+
+    # Nominal width of the real string
+    set tw [font measure $fnt $txt]
+    set th [font metrics $fnt -linespace]
+
+    # Extra room for italic / display overhang (right side)
+    set pad [expr {max(4, int($::text_size * 0.45))}]
+
+    set id [.c create text $x $y \
+        -text $txt \
+        -fill $::color \
+        -anchor nw \
+        -font $fnt \
+        -tags annotation]
+
+    # If the item bbox is tighter than measure+pad, widen by
+    # appending thin spaces until bbox is wide enough (no visible change for most fonts)
+    set need [expr {$tw + $pad}]
+    set padded $txt
+    set guard 0
+    while {$guard < 12} {
+        set bb [.c bbox $id]
+        if {$bb eq ""} { break }
+        set got [expr {[lindex $bb 2] - [lindex $bb 0]}]
+        if {$got >= $need} { break }
+        append padded " "
+        .c itemconfigure $id -text $padded
+        incr guard
     }
+    # Store the logical text (without padding spaces) if you need it later
+    .c addtag textannot withtag $id
+    return $id
 }
 
 proc simple_text_dialog {} {
