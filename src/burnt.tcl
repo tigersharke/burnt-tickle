@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.0.3"
+set ::app(version)     "0.1.2"
 
 set ::tool             "arrow"
 set ::color           "#ff3333"
