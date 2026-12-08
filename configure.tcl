@@ -173,8 +173,8 @@ puts $fh "set ::burnt(scrot) [list $scrot]"
 puts $fh "set ::burnt(has_gs) [expr {$gs ne {}}]"
 puts $fh "set ::burnt(gs) [list $gs]"
 
-puts $fh "set ::burnt(tk_ver) [list $::burnt(tkVer)]"
-puts $fh "set ::burnt(tk_config_dir) [list $::burnt(tkConfigDir)]"
+puts $fh "set ::burnt(tk_ver) [list $::burnt(tk_ver)]"
+puts $fh "set ::burnt(tk_config_dir) [list $::burnt(tk_config_dir)]"
 
 close $fh
 
