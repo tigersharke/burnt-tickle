@@ -1,0 +1,10 @@
+--- configure.orig	2026-12-05 02:27:41.501659000 -0600
++++ configure	2026-12-05 02:29:09.972285000 -0600
+@@ -6950,6 +6950,7 @@
+ 	    esac
+ 	    result="Using ${TK_INCLUDES}"
+ 	else
++		TK_SRC_DIR=/home/tigersharke/Coding/tcl-tk/tk9.1.0
+ 	    if test ! -f "${TK_SRC_DIR}/generic/tkInt.h" ; then
+ 	       as_fn_error $? "Cannot find private header tkInt.h in ${TK_SRC_DIR}" "$LINENO" 5
+ 	    fi
