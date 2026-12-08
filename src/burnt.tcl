@@ -896,7 +896,7 @@ proc draw_rect_on_photo {photo coords color width} {
 # Start
 # ------------------------------------------------------------
 create_ui
-load_test_image
+#load_test_image
 
 puts "Burnt Tickle $::app(version) ready."
 puts "Approximate DPI scale factor: [get_dpi_scale]"
