@@ -68,7 +68,23 @@ proc burnt_probe_tk_src {root} {
     }
     return ""
 }
-
+proc burnt_probe_tk_runtime {} {
+    set candidates {
+        /usr/local/lib/tk9.1/tk.tcl
+        /usr/local/lib/tk9.0/tk.tcl
+        /usr/local/lib/tk8.6/tk.tcl
+    }
+    foreach f $candidates {
+        if {![file readable $f]} continue
+        set fh [open $f r]
+        set text [read $fh]
+        close $fh
+        if {[regexp -nocase {package\s+require\s+-exact\s+Tk\s+(\d+\.\d+[.\d]*)} $text -> ver]} {
+            return [list $ver [file dirname $f]]
+        }
+    }
+    return {}
+}
 # --- call during configure ---
 # set root to the burnt-tickle project root (directory containing configure.tcl)
 set root [file dirname [file normalize [info script]]]
@@ -89,6 +105,31 @@ if {$tkSrc ne ""} {
     puts "    or set TK_SRC to that directory and re-run configure."
     set ::burnt(tk_src) {}
     set ::burnt(has_tk_src) 0
+}
+
+set tkRuntime [burnt_probe_tk_runtime]
+if {[llength $tkRuntime] == 2} {
+    lassign $tkRuntime tkVer tkConfigDir
+    set ::burnt(tk_ver) $tkVer
+    set ::burnt(tk_config_dir) $tkConfigDir
+} else {
+    # Fall back to whatever package require Tk already gave at the top
+    set tkVer [lindex $config 0]
+    # config entry is like "Tk 9.1.0" — strip the prefix if present
+    regsub {^Tk\s+} $tkVer {} tkVer
+    set tkConfigDir {}
+    set ::burnt(tk_ver) $tkVer
+    set ::burnt(tk_config_dir) $tkConfigDir
+}
+if {$::burnt(has_tk_src)} {
+    lappend config "Tk sources: $::burnt(tk_src)"
+}
+# Tk
+if {$::burnt(tk_config_dir) ne ""} {
+    # Replace the early "Tk 9.1.0" entry with a path-bearing line
+    set config [lreplace $config 0 0 "Tk $::burnt(tk_ver) ($::burnt(tk_config_dir))"]
+} elseif {[llength $config] > 0} {
+    set config [lreplace $config 0 0 "Tk $::burnt(tk_ver)"]
 }
 
 # ImageMagick
@@ -132,8 +173,8 @@ puts $fh "set ::burnt(scrot) [list $scrot]"
 puts $fh "set ::burnt(has_gs) [expr {$gs ne {}}]"
 puts $fh "set ::burnt(gs) [list $gs]"
 
-puts $fh "set ::burnt(tk_ver) [list $tkVer]"
-puts $fh "set ::burnt(tk_config_dir) [list $tkConfigDir]"
+puts $fh "set ::burnt(tk_ver) [list $::burnt(tkVer)]"
+puts $fh "set ::burnt(tk_config_dir) [list $::burnt(tkConfigDir)]"
 
 close $fh
 
