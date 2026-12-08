@@ -20,7 +20,7 @@ unintentionally missing part.
 ## Requirements
 
 - Tcl/Tk 8.6 or 9.x
-- tkpath (will be vendored)
+- tkpath vendored
 - Optional: ImageMagick, scrot, Ghostscript (for higher-quality capture/export)
 
 ## License
