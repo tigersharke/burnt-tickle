@@ -19,8 +19,8 @@ unintentionally missing part.
 
 ## Requirements
 
-- Tcl/Tk 8.6 or 9.x
-- tkpath vendored
+- Tcl/Tk 9.x
+- tkpath is vendored
 - Optional: ImageMagick, scrot, Ghostscript (for higher-quality capture/export)
 
 ## License
@@ -28,7 +28,7 @@ unintentionally missing part.
 BSD-2-Clause (see LICENSE)
 
 ## FreeBSD port
-Obtain from: https://github.com/tigersharke/freebsd-burnt-tickle
+Obtain leaf from: https://github.com/tigersharke/freebsd-burnt-tickle
 
 Adoption as an official port is encouraged while the above will remain following my own port philosophy.
 Once this is feature complete as envisioned, it is unlikely to have many further updates except for any

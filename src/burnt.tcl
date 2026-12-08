@@ -108,7 +108,8 @@ proc capture_fullscreen {} {
     after 300 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
-    set tmp /tmp/burnt-tickle-capture.png
+    set tmp [file join $::env(HOME) .config burnt-tickle burnt-tickle-capture.png]
+#/tmp/burnt-tickle-capture.png
     catch {file delete -force $tmp}
 
     set ok 0
@@ -155,7 +156,8 @@ proc capture_region {} {
     after 200 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
-    set tmp /tmp/burnt-tickle-region.png
+    set tmp [file join $::env(HOME) .config burnt-tickle burnt-tickle-region.png]
+#/tmp/burnt-tickle-region.png
     catch {file delete -force $tmp}
 
     set ok 0
