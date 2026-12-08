@@ -26,3 +26,10 @@ unintentionally missing part.
 ## License
 
 BSD-2-Clause (see LICENSE)
+
+## FreeBSD port
+Obtain from: https://github.com/tigersharke/freebsd-burnt-tickle
+
+Adoption as an official port is encouraged while the above will remain following my own port philosophy.
+Once this is feature complete as envisioned, it is unlikely to have many further updates except for any
+tcl/tk changes.
