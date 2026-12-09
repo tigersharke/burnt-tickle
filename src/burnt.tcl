@@ -103,91 +103,147 @@ proc capture_fullscreen {} {
     set sh [winfo screenheight .]
     puts "Target fullscreen: ${sw}x${sh}"
 
-    wm withdraw .
+    set cfgdir [file join $::env(HOME) .config burnt-tickle]
+    file mkdir $cfgdir
+    set tmp [file join $cfgdir burnt-tickle-capture.png]
+    catch {file delete -force $tmp}
+
+    set oldgeom [wm geometry .]
+    wm geometry . +5000+0
     update
     after 300 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
-    set tmp [file join $::env(HOME) .config burnt-tickle burnt-tickle-capture.png]
-    catch {file delete -force $tmp}
-
     set ok 0
+    set how ""
 
-    # Prefer ImageMagick root window (explicit)
-    if {[catch {
-        exec import -window root -crop ${sw}x${sh}+0+0 $tmp
-    } err1] == 0 && [file exists $tmp]} {
+    if {[catch {exec scrot -o $tmp} err1] == 0 && [file exists $tmp]} {
         set ok 1
-        puts "capture via import root"
+        set how "scrot"
     } else {
-        puts "import root failed: $err1"
-        # scrot full screen, overwrite
-        if {[catch {exec scrot -o $tmp} err2] == 0 && [file exists $tmp]} {
+        puts "scrot failed: $err1"
+        if {[catch {exec import -window root $tmp} err2] == 0 && [file exists $tmp]} {
             set ok 1
-            puts "capture via scrot"
+            set how "import root"
         } else {
-            puts "scrot failed: $err2"
+            puts "import root failed: $err2"
         }
     }
 
-    wm deiconify .
+    wm geometry . $oldgeom
     raise .
     update
 
-    if {!$ok} {
-        tk_messageBox -icon error -title "Capture failed" \
-            -message "Could not capture the screen."
+    if {!$ok || ![file exists $tmp]} {
+        set msg "Could not capture the screen."
+        puts $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
         return
     }
 
-    # Report actual file size
-    set probe [image create photo -file $tmp]
-    puts "Captured file: [$probe cget -width]x[$probe cget -height]"
-    image delete $probe
+    set nbytes [file size $tmp]
+    if {$nbytes < 32} {
+        set msg "Capture file is empty ($nbytes bytes)."
+        puts $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
+        return
+    }
 
+    set img [load_photo_any $tmp]
+    if {$img eq ""} {
+        set msg "Captured image could not be loaded by Tk (PNG 0x0 / convert failed)."
+        puts $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
+        return
+    }
+    set cw [$img cget -width]
+    set ch [$img cget -height]
+    image delete $img
+
+    if {$cw < 1 || $ch < 1} {
+        set msg "Captured image is ${cw}x${ch} (invalid)."
+        puts $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
+        return
+    }
+
+    puts "Captured file: ${cw}x${ch} via $how ($tmp)"
     load_image_file $tmp
 }
 proc capture_region {} {
     update idletasks
 
-    wm withdraw .
+    set cfgdir [file join $::env(HOME) .config burnt-tickle]
+    if {[catch {file mkdir $cfgdir} errMk]} {
+        set msg "Cannot create config dir:\n$cfgdir\n$errMk"
+        puts $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
+        return
+    }
+    set tmp [file join $cfgdir burnt-tickle-region.png]
+    catch {file delete -force $tmp}
+
+    set oldgeom [wm geometry .]
+    wm geometry . +5000+0
     update
     after 200 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
-    set tmp [file join $::env(HOME) .config burnt-tickle burnt-tickle-region.png]
-    catch {file delete -force $tmp}
-
     set ok 0
-    # Interactive region (click-drag on the desktop)
+    set how ""
+
     if {[catch {exec scrot -s -o $tmp} err1] == 0 && [file exists $tmp]} {
         set ok 1
-        puts "region capture via scrot -s"
+        set how "scrot -s"
     } else {
         puts "scrot -s failed: $err1"
-        # Fallback: ImageMagick rubber-band on root
         if {[catch {exec import $tmp} err2] == 0 && [file exists $tmp]} {
             set ok 1
-            puts "region capture via import"
+            set how "import"
         } else {
             puts "import region failed: $err2"
         }
     }
 
-    wm deiconify .
+    wm geometry . $oldgeom
     raise .
     update
 
     if {!$ok || ![file exists $tmp]} {
-        tk_messageBox -icon error -title "Capture failed" \
-            -message "Region capture cancelled or failed."
+        set msg "Region capture cancelled or failed."
+        puts $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
         return
     }
 
-    set probe [image create photo -file $tmp]
-    puts "Region file: [$probe cget -width]x[$probe cget -height]"
-    image delete $probe
+    set nbytes [file size $tmp]
+    if {$nbytes < 32} {
+        catch {file delete -force $tmp}
+        set msg "Region file is empty ($nbytes bytes)."
+        puts $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
+        return
+    }
 
+    set img [load_photo_any $tmp]
+    if {$img eq ""} {
+        set msg "Region image could not be loaded by Tk (PNG 0x0 / convert failed)."
+        puts $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
+        return
+    }
+    set rw [$img cget -width]
+    set rh [$img cget -height]
+    image delete $img
+
+    if {$rw < 1 || $rh < 1} {
+        set msg "Region image is ${rw}x${rh} (invalid)."
+        puts $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
+        return
+    }
+
+    puts "Region file: ${rw}x${rh} via $how ($tmp), $nbytes bytes"
     load_image_file $tmp
 }
 proc clear_text_preview {} {
@@ -382,25 +438,71 @@ proc place_pending_text {} {
 # ------------------------------------------------------------
 # Test image
 # ------------------------------------------------------------
+proc load_photo_any {path} {
+    # 1) Direct load (works for some PNGs / sizes)
+    if {![catch {set img [image create photo -file $path]}]} {
+        if {[$img cget -width] > 0 && [$img cget -height] > 0} {
+            return $img
+        }
+        catch {image delete $img}
+    }
+
+    # 2) PPM via ImageMagick — Tk loads PPM reliably
+    set cfgdir [file join $::env(HOME) .config burnt-tickle]
+    file mkdir $cfgdir
+    set ppm [file join $cfgdir load-tmp.ppm]
+    catch {file delete -force $ppm}
+
+    if {[catch {exec magick $path -depth 8 ppm:$ppm} err1] == 0 && [file exists $ppm]} {
+        # ok
+    } elseif {[catch {exec convert $path -depth 8 $ppm} err2] == 0 && [file exists $ppm]} {
+        # ok
+    } else {
+        puts "PPM convert failed: $err1"
+        if {[info exists err2]} { puts "  convert: $err2" }
+        return ""
+    }
+
+    if {[catch {set img [image create photo -file $ppm]} err3]} {
+        puts "PPM load failed: $err3"
+        catch {file delete -force $ppm}
+        return ""
+    }
+    catch {file delete -force $ppm}
+
+    if {[$img cget -width] < 1 || [$img cget -height] < 1} {
+        catch {image delete $img}
+        return ""
+    }
+    return $img
+}
 proc load_image_file {path} {
     if {![file readable $path]} {
-        tk_messageBox -icon error -title "Load failed" \
-            -message "Cannot read image:\n$path"
+        set msg "Cannot read image:\n$path"
+        puts $msg
+        tk_messageBox -icon error -title "Load failed" -message $msg
         return
     }
 
-    # Clear previous base + guide + annotations
-    .c delete baseimage guide annotation
+    .c delete baseimage guide annotation text_preview
     set ::undo_stack {}
     set ::temp_item ""
+    set ::pending_text_x {}
+    set ::pending_text_y {}
 
-    set img [image create photo -file $path]
+    set img [load_photo_any $path]
+    if {$img eq ""} {
+        set msg "Tk could not load image:\n$path"
+        puts $msg
+        tk_messageBox -icon error -title "Load failed" -message $msg
+        return
+    }
+
     set ::img_width  [$img cget -width]
     set ::img_height [$img cget -height]
 
     .c create image 0 0 -image $img -anchor nw -tags baseimage
     .c configure -scrollregion [list 0 0 $::img_width $::img_height]
-
     puts "Loaded image $path (${::img_width}x${::img_height})"
 }
 proc load_test_image {} {
@@ -416,6 +518,7 @@ proc load_test_image {} {
         -fill white -anchor nw -font {Sans 14} -tags guide
 
     .c configure -scrollregion [list 0 0 $w $h]
+    puts "Loaded image $path (${::img_width}x${::img_height})"
 }
 
 # ------------------------------------------------------------
@@ -735,43 +838,70 @@ proc export_png {{filename ""}} {
     if {![string match -nocase *.png $filename]} {
         append filename ".png"
     }
+
+    if {![info exists ::img_width] || $::img_width < 1} {
+        set msg "No image loaded to export."
+        puts $msg
+        tk_messageBox -icon error -title "Export failed" -message $msg
+        return
+    }
+
     set w $::img_width
     set h $::img_height
+    puts "Export target size: ${w}x${h}"
+
     .c xview moveto 0
     .c yview moveto 0
-
     clear_text_preview
     update idletasks
     update
-    set winId [winfo id .c]
-    set grabbed 0
-
-    # 1) ImageMagick import of the canvas – allow redraw to finish
     after 100 {set ::_bt_grab_ready 1}
     vwait ::_bt_grab_ready
 
-    if {[catch {
-		exec import -window $winId -crop ${w}x${h}+0+0 $filename
-	} err1] == 0} {
-        puts "SUCCESS (import): wrote $filename"
-        set grabbed 1
+    set cfgdir [file join $::env(HOME) .config burnt-tickle]
+    file mkdir $cfgdir
+    set tmp [file join $cfgdir export-grab.png]
+    catch {file delete -force $tmp}
+
+    set winId [winfo id .c]
+    set grabbed 0
+
+    # Step 1: grab full canvas widget
+    if {[catch {exec import -window $winId $tmp} err1] == 0 && [file exists $tmp]} {
+        # Step 2: crop to image size (top-left), drop margins
+        if {[catch {
+            exec magick $tmp -crop ${w}x${h}+0+0 +repage $filename
+        } errCrop] == 0 && [file exists $filename]} {
+            puts "SUCCESS (import+magick crop ${w}x${h}): wrote $filename"
+            set grabbed 1
+        } elseif {[catch {
+            exec convert $tmp -crop ${w}x${h}+0+0 +repage $filename
+        } errCrop2] == 0 && [file exists $filename]} {
+            puts "SUCCESS (import+convert crop ${w}x${h}): wrote $filename"
+            set grabbed 1
+        } else {
+            puts "crop failed: $errCrop / $errCrop2"
+        }
+        catch {file delete -force $tmp}
     } else {
         puts "import failed: $err1"
     }
 
-    # 2) scrot only as backup (may still mishandle text on your setup)
+    # Backup: scrot focused window (may still include margins; last resort)
     if {!$grabbed} {
         if {[catch {
             raise .
             focus -force .
             update
-            exec scrot -u -o $filename
-        } err2] == 0} {
-            puts "SUCCESS (scrot): wrote $filename"
+            exec scrot -u -o $tmp
+            exec magick $tmp -crop ${w}x${h}+0+0 +repage $filename
+        } err2] == 0 && [file exists $filename]} {
+            puts "SUCCESS (scrot+magick crop ${w}x${h}): wrote $filename"
             set grabbed 1
         } else {
-            puts "scrot failed: $err2"
+            puts "scrot path failed: $err2"
         }
+        catch {file delete -force $tmp}
     }
 
     if {$grabbed} {
@@ -779,11 +909,10 @@ proc export_png {{filename ""}} {
             -message "Saved to:\n$filename"
         return
     }
-    # 3) Pure-Tk fallback
+
     puts "Falling back to pure-Tk export..."
     export_png_fallback $filename
 }
-
 # Bresenham line
 proc bresenham_line {photo x1 y1 x2 y2 color} {
     set dx [expr {abs($x2 - $x1)}]
