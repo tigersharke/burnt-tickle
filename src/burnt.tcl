@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.1.3"
+set ::app(version)     "0.1.4"
 
 set ::tool             "arrow"
 set ::color           "#ff3333"
@@ -109,7 +109,6 @@ proc capture_fullscreen {} {
     vwait ::_bt_cap_ready
 
     set tmp [file join $::env(HOME) .config burnt-tickle burnt-tickle-capture.png]
-#/tmp/burnt-tickle-capture.png
     catch {file delete -force $tmp}
 
     set ok 0
@@ -157,7 +156,6 @@ proc capture_region {} {
     vwait ::_bt_cap_ready
 
     set tmp [file join $::env(HOME) .config burnt-tickle burnt-tickle-region.png]
-#/tmp/burnt-tickle-region.png
     catch {file delete -force $tmp}
 
     set ok 0
@@ -737,6 +735,11 @@ proc export_png {{filename ""}} {
     if {![string match -nocase *.png $filename]} {
         append filename ".png"
     }
+    set w $::img_width
+    set h $::img_height
+    .c xview moveto 0
+    .c yview moveto 0
+
     clear_text_preview
     update idletasks
     update
@@ -747,7 +750,9 @@ proc export_png {{filename ""}} {
     after 100 {set ::_bt_grab_ready 1}
     vwait ::_bt_grab_ready
 
-    if {[catch {exec import -window $winId $filename} err1] == 0} {
+    if {[catch {
+		exec import -window $winId -crop ${w}x${h}+0+0 $filename
+	} err1] == 0} {
         puts "SUCCESS (import): wrote $filename"
         set grabbed 1
     } else {
