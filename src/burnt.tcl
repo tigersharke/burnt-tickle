@@ -111,7 +111,7 @@ proc capture_fullscreen {} {
     set oldgeom [wm geometry .]
     wm geometry . +5000+0
     update
-    after 300 {set ::_bt_cap_ready 1}
+    after 30 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
     set ok 0
@@ -141,33 +141,14 @@ proc capture_fullscreen {} {
         return
     }
 
-    set nbytes [file size $tmp]
-    if {$nbytes < 32} {
-        set msg "Capture file is empty ($nbytes bytes)."
+	if {[file size $tmp] < 32} {
+        set msg "Capture file is empty."
         puts $msg
         tk_messageBox -icon error -title "Capture failed" -message $msg
         return
     }
 
-    set img [load_photo_any $tmp]
-    if {$img eq ""} {
-        set msg "Captured image could not be loaded by Tk (PNG 0x0 / convert failed)."
-        puts $msg
-        tk_messageBox -icon error -title "Capture failed" -message $msg
-        return
-    }
-    set cw [$img cget -width]
-    set ch [$img cget -height]
-    image delete $img
-
-    if {$cw < 1 || $ch < 1} {
-        set msg "Captured image is ${cw}x${ch} (invalid)."
-        puts $msg
-        tk_messageBox -icon error -title "Capture failed" -message $msg
-        return
-    }
-
-    puts "Captured file: ${cw}x${ch} via $how ($tmp)"
+    puts "Captured via $how ($tmp)"
     load_image_file $tmp
 }
 proc capture_region {} {
@@ -186,7 +167,7 @@ proc capture_region {} {
     set oldgeom [wm geometry .]
     wm geometry . +5000+0
     update
-    after 200 {set ::_bt_cap_ready 1}
+    after 30 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
     set ok 0
@@ -216,28 +197,8 @@ proc capture_region {} {
         return
     }
 
-    set nbytes [file size $tmp]
-    if {$nbytes < 32} {
-        catch {file delete -force $tmp}
-        set msg "Region file is empty ($nbytes bytes)."
-        puts $msg
-        tk_messageBox -icon error -title "Capture failed" -message $msg
-        return
-    }
-
-    set img [load_photo_any $tmp]
-    if {$img eq ""} {
-        set msg "Region image could not be loaded by Tk (PNG 0x0 / convert failed)."
-        puts $msg
-        tk_messageBox -icon error -title "Capture failed" -message $msg
-        return
-    }
-    set rw [$img cget -width]
-    set rh [$img cget -height]
-    image delete $img
-
-    if {$rw < 1 || $rh < 1} {
-        set msg "Region image is ${rw}x${rh} (invalid)."
+    if {[file size $tmp] < 32} {
+        set msg "Region file is empty."
         puts $msg
         tk_messageBox -icon error -title "Capture failed" -message $msg
         return
@@ -477,7 +438,6 @@ proc load_photo_any {path} {
     }
     return $img
 }
-#---
 proc read_ppm_p6 {path} {
     set f [open $path rb]
     # Header: P6, then width height, then maxval, then one whitespace, then raw RGB
@@ -531,14 +491,13 @@ proc read_ppm_p6 {path} {
             lappend row [format "#%02x%02x%02x" $r $g $b]
         }
         $img put [list $row] -to 0 $y
-        if {($y % 200) == 0} {
+        if {($y % 400) == 0} {
             update idletasks
         }
     }
     close $f
     return $img
 }
-#---
 proc load_image_file {path} {
     if {![file readable $path]} {
         set msg "Cannot read image:\n$path"
@@ -567,6 +526,61 @@ proc load_image_file {path} {
     .c create image 0 0 -image $img -anchor nw -tags baseimage
     .c configure -scrollregion [list 0 0 $::img_width $::img_height]
     puts "Loaded image $path (${::img_width}x${::img_height})"
+
+    fit_window_to_image
+}
+proc fit_window_to_image {} {
+    if {![info exists ::img_width] || $::img_width < 1} return
+
+    update idletasks
+
+    set tbh 0
+    foreach w {.toolbar .tools .style} {
+        if {[winfo exists $w]} {
+            incr tbh [winfo reqheight $w]
+        }
+    }
+    if {$tbh < 1} { set tbh 80 }
+
+    # Scrollbars only if image larger than screen client area
+    set sw [winfo screenwidth .]
+    set sh [winfo screenheight .]
+    set maxw [expr {$sw - 16}]
+    set maxh [expr {$sh - 48}]
+
+    set need_x [expr {$::img_width  > ($maxw - 8)}]
+    set need_y [expr {$::img_height > ($maxh - $tbh - 8)}]
+
+    if {$need_x} {
+        grid .hx -in .cframe -row 1 -column 0 -sticky ew
+    } else {
+        grid remove .hx
+    }
+    if {$need_y} {
+        grid .hy -in .cframe -row 0 -column 1 -sticky ns
+    } else {
+        grid remove .hy
+    }
+
+    set sbw 0
+    set sbh 0
+    if {$need_y && [winfo exists .hy]} { set sbw [winfo reqwidth .hy] }
+    if {$need_x && [winfo exists .hx]} { set sbh [winfo reqheight .hx] }
+
+    set cw $::img_width
+    set ch $::img_height
+    if {$cw + $sbw > $maxw} { set cw [expr {$maxw - $sbw}] }
+    if {$ch + $tbh + $sbh > $maxh} { set ch [expr {$maxh - $tbh - $sbh}] }
+
+    .c configure -width $cw -height $ch
+    .c configure -scrollregion [list 0 0 $::img_width $::img_height]
+    .c xview moveto 0
+    .c yview moveto 0
+
+    set gw [expr {$cw + $sbw + 4}]
+    set gh [expr {$ch + $tbh + $sbh + 4}]
+    wm geometry . ${gw}x${gh}
+    update idletasks
 }
 proc load_test_image {} {
     set w $::img_width
