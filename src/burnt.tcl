@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.1.5"
+set ::app(version)     "0.1.6"
 
 set ::tool             "arrow"
 set ::color           "#ff3333"
@@ -111,7 +111,7 @@ proc capture_fullscreen {} {
     set oldgeom [wm geometry .]
     wm geometry . +5000+0
     update
-    after 30 {set ::_bt_cap_ready 1}
+    after 20 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
     set ok 0
@@ -167,7 +167,7 @@ proc capture_region {} {
     set oldgeom [wm geometry .]
     wm geometry . +5000+0
     update
-    after 30 {set ::_bt_cap_ready 1}
+    after 20 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
     set ok 0
@@ -204,7 +204,7 @@ proc capture_region {} {
         return
     }
 
-    puts "Region file: ${rw}x${rh} via $how ($tmp), $nbytes bytes"
+    puts "Region via $how ($tmp)"
     load_image_file $tmp
 }
 proc clear_text_preview {} {
@@ -963,7 +963,7 @@ proc export_png {{filename ""}} {
     wm geometry . ${gw}x${gh}
     update idletasks
     update
-    after 50 {set ::_bt_grab_ready 1}
+    after 20 {set ::_bt_grab_ready 1}
     vwait ::_bt_grab_ready
 
     set cfgdir [file join $::env(HOME) .config burnt-tickle]
