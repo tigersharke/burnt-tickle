@@ -667,25 +667,22 @@ proc draw_arrowhead_item {x2 y2 x1 y1} {
 }
 
 proc start_draw {x y} {
-    if {$::tool eq "marker" || $::tool eq "text"} {
-        set ::drawing 0
+    if {$::tool eq "marker"} {
+        place_numbered_marker [canvas_x $x] [canvas_y $y]
+        return
+    }
+    if {$::tool eq "text"} {
+        set ::pending_text_x [canvas_x $x]
+        set ::pending_text_y [canvas_y $y]
+        show_text_preview $::pending_text_x $::pending_text_y
+        focus .style.textentry
+        catch {.style.textentry selection range 0 end}
         return
     }
     set ::drawing 1
     set ::start_x [canvas_x $x]
     set ::start_y [canvas_y $y]
     set ::temp_item ""
-}
-
-proc ellipse_path {x1 y1 x2 y2} {
-    set cx [expr {($x1 + $x2) / 2.0}]
-    set cy [expr {($y1 + $y2) / 2.0}]
-    set rx [expr {abs($x2 - $x1) / 2.0}]
-    set ry [expr {abs($y2 - $y1) / 2.0}]
-    # Approximate ellipse with a path (tkpath also accepts ellipse items in most builds)
-    return [list M $cx [expr {$cy - $ry}] \
-                 A $rx $ry 0 1 1 $cx [expr {$cy + $ry}] \
-                 A $rx $ry 0 1 1 $cx [expr {$cy - $ry}] Z]
 }
 
 proc motion_draw {x y {state 0}} {
@@ -781,22 +778,6 @@ proc end_draw {x y {state 0}} {
             lappend ::undo_stack $id
         }
         set ::temp_item ""
-    }
-    if {$::tool eq "marker"} {
-        set cx [canvas_x $x]
-        set cy [canvas_y $y]
-        place_numbered_marker $cx $cy
-        return
-    }
-
-    if {$::tool eq "text"} {
-        set ::pending_text_x [canvas_x $x]
-        set ::pending_text_y [canvas_y $y]
-		show_text_preview $::pending_text_x $::pending_text_y
-        focus .style.textentry
-        # optional: select any existing draft text
-        .style.textentry selection range 0 end
-        return
     }
 }
 
