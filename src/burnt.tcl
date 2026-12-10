@@ -38,6 +38,7 @@ set ::temp_item        ""
 
 set ::text_size 14
 set ::text_font "DejaVu Sans"
+set ::text_fonts_from_conf {}
 
 set ::text_fonts_default {Bangers Chewy Times "DejaVu Sans"}
 
@@ -82,19 +83,23 @@ proc load_extra_fonts {} {
 }
 
 proc example_conf_path {} {
-    # Dev tree: <repo>/share/burnt-tickle.conf.example
     set scriptDir [file dirname [file normalize [info script]]]
     set candidates [list \
         [file join $scriptDir .. share burnt-tickle.conf.example] \
         [file join $scriptDir share burnt-tickle.conf.example] \
-        [file join $::env(PREFIX) share burnt-tickle burnt-tickle.conf.example] \
     ]
-    if {[info exists ::env(PREFIX)] == 0} {
-        # PREFIX may be unset in dev
-        set candidates [lrange $candidates 0 1]
+    if {[info exists ::env(PREFIX)] && $::env(PREFIX) ne ""} {
+        lappend candidates \
+            [file join $::env(PREFIX) share burnt-tickle burnt-tickle.conf.example]
     }
+    # Common install layout without PREFIX
+    lappend candidates \
+        /usr/local/share/burnt-tickle/burnt-tickle.conf.example
+
     foreach c $candidates {
-        if {[file readable $c]} { return $c }
+        if {[file readable $c]} {
+            return $c
+        }
     }
     return ""
 }
@@ -206,7 +211,7 @@ proc load_user_config {} {
     set ::text_fonts_from_conf {}
     set ::capture_max_width 1920
     set ::capture_max_height 1080
-    set ::export_dir ""
+    set ::export_dir [config_dir]
     set ::open_with ""
 
     ensure_user_config
@@ -247,7 +252,11 @@ proc load_user_config {} {
 }
 proc merged_text_fonts {} {
     set out $::text_fonts_default
-    foreach f [concat $::text_fonts_from_conf [load_extra_fonts]] {
+    set extra {}
+    if {[info exists ::text_fonts_from_conf]} {
+        set extra $::text_fonts_from_conf
+    }
+    foreach f [concat $extra [load_extra_fonts]] {
         if {$f ne "" && $f ni $out} {
             lappend out $f
         }
@@ -264,7 +273,7 @@ proc config_dir {} {
     if {[file isdirectory $classic]} {
         return $classic
     }
-    return [file join [config_dir] burnt-tickle.conf]
+    return [file join $home .config burnt-tickle]
 }
 
 proc config_path {} {
@@ -1223,6 +1232,13 @@ proc export_png {{filename ""}} {
     puts "=== export_png called ==="
 
     if {$filename eq ""} {
+        set initdir ""
+        if {[info exists ::export_dir] && $::export_dir ne ""} {
+            set initdir $::export_dir
+        }
+        if {$initdir eq "" || ![file isdirectory $initdir]} {
+            set initdir [config_dir]
+        }
         set filename [tk_getSaveFile \
             -defaultextension .png \
             -filetypes {{"PNG files" .png} {"All files" *}} \
@@ -1456,8 +1472,8 @@ proc draw_rect_on_photo {photo coords color width} {
 # ------------------------------------------------------------
 # Start
 # ------------------------------------------------------------
-create_ui
 load_user_config
+create_ui
 
 puts "Burnt Tickle $::app(version) ready."
 puts "Approximate DPI scale factor: [get_dpi_scale]"
