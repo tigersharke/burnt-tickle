@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.1.4"
+set ::app(version)     "0.1.5"
 
 set ::tool             "arrow"
 set ::color           "#ff3333"
@@ -439,43 +439,106 @@ proc place_pending_text {} {
 # Test image
 # ------------------------------------------------------------
 proc load_photo_any {path} {
-    # 1) Direct load (works for some PNGs / sizes)
+    puts "load_photo_any: $path"
+
+    # 1) Try native -file (works if Tk is fixed later)
     if {![catch {set img [image create photo -file $path]}]} {
         if {[$img cget -width] > 0 && [$img cget -height] > 0} {
+            puts "  native -file OK: [$img cget -width]x[$img cget -height]"
             return $img
         }
         catch {image delete $img}
     }
 
-    # 2) PPM via ImageMagick — Tk loads PPM reliably
     set cfgdir [file join $::env(HOME) .config burnt-tickle]
     file mkdir $cfgdir
     set ppm [file join $cfgdir load-tmp.ppm]
-    catch {file delete -force $ppm}
 
-    if {[catch {exec magick $path -depth 8 ppm:$ppm} err1] == 0 && [file exists $ppm]} {
-        # ok
-    } elseif {[catch {exec convert $path -depth 8 $ppm} err2] == 0 && [file exists $ppm]} {
-        # ok
-    } else {
-        puts "PPM convert failed: $err1"
-        if {[info exists err2]} { puts "  convert: $err2" }
+    # Prefer a size Tk can fill in reasonable time (still good for annotation)
+    # 1920x1080> = only shrink if larger
+    if {[catch {
+        exec magick $path -resize {1920x1080>} -depth 8 -define ppm:format=6 $ppm
+    } err] && [catch {
+        exec magick $path -resize {1920x1080>} -depth 8 $ppm
+    } err2]} {
+        puts "  magick failed: $err / $err2"
         return ""
     }
-
-    if {[catch {set img [image create photo -file $ppm]} err3]} {
-        puts "PPM load failed: $err3"
-        catch {file delete -force $ppm}
+    if {![file exists $ppm] || [file size $ppm] < 32} {
+        puts "  ppm missing after convert"
         return ""
     }
-    catch {file delete -force $ppm}
+    puts "  converted ppm size=[file size $ppm]"
 
-    if {[$img cget -width] < 1 || [$img cget -height] < 1} {
-        catch {image delete $img}
-        return ""
+    set img [read_ppm_p6 $ppm]
+    catch {file delete -force $ppm}
+    if {$img ne ""} {
+        puts "  read_ppm_p6 OK: [$img cget -width]x[$img cget -height]"
     }
     return $img
 }
+#---
+proc read_ppm_p6 {path} {
+    set f [open $path rb]
+    # Header: P6, then width height, then maxval, then one whitespace, then raw RGB
+    set magic [gets $f]
+    if {[string trim $magic] ne "P6"} {
+        # may have comment lines after P6
+        if {![string match "P6*" $magic]} {
+            close $f
+            puts "  not a P6 PPM (got: $magic)"
+            return ""
+        }
+    }
+    set w 0
+    set h 0
+    set maxv 0
+    while {[gets $f line] >= 0} {
+        set line [string trim $line]
+        if {$line eq "" || [string match "\#*" $line]} continue
+        if {$w == 0} {
+            if {[scan $line "%d %d" w h] == 2} {
+                continue
+            }
+            if {[scan $line "%d" w] == 1} {
+                continue
+            }
+        } elseif {$h == 0} {
+            if {[scan $line "%d" h] == 1} continue
+        } elseif {$maxv == 0} {
+            if {[scan $line "%d" maxv] == 1} break
+        }
+    }
+    if {$w < 1 || $h < 1 || $maxv < 1} {
+        close $f
+        puts "  bad PPM header w=$w h=$h maxv=$maxv"
+        return ""
+    }
+    # One whitespace already consumed by gets of maxv line; binary data follows
+    set img [image create photo -width $w -height $h]
+    set rown [expr {$w * 3}]
+    for {set y 0} {$y < $h} {incr y} {
+        set raw [read $f $rown]
+        if {[string length $raw] < $rown} {
+            close $f
+            catch {image delete $img}
+            puts "  short read at row $y"
+            return ""
+        }
+        set row {}
+        for {set x 0; set i 0} {$x < $w} {incr x; incr i 3} {
+            binary scan $raw "@${i}cu cu cu" r g b
+            lappend row [format "#%02x%02x%02x" $r $g $b]
+        }
+        $img put [list $row] -to 0 $y
+        if {($y % 200) == 0} {
+            update idletasks
+        }
+    }
+    close $f
+    return $img
+}
+#---
 proc load_image_file {path} {
     if {![file readable $path]} {
         set msg "Cannot read image:\n$path"
@@ -751,6 +814,7 @@ proc undo_last {} {
 # PNG Export with annotation rendering
 # ------------------------------------------------------------
 proc export_png_fallback {filename} {
+    puts "=== export_png_fallback called ==="
     set w $::img_width
     set h $::img_height
     puts "Creating photo ${w}x${h}"
@@ -820,6 +884,7 @@ proc export_png_fallback {filename} {
     image delete $out
 }
 
+#---
 proc export_png {{filename ""}} {
     puts "=== export_png called ==="
 
@@ -834,7 +899,6 @@ proc export_png {{filename ""}} {
             return
         }
     }
-
     if {![string match -nocase *.png $filename]} {
         append filename ".png"
     }
@@ -850,12 +914,42 @@ proc export_png {{filename ""}} {
     set h $::img_height
     puts "Export target size: ${w}x${h}"
 
+    clear_text_preview
     .c xview moveto 0
     .c yview moveto 0
-    clear_text_preview
+
+    # Remember widget size; expand canvas to full image for a complete grab
+    set old_cw [.c cget -width]
+    set old_ch [.c cget -height]
+    set oldgeom [wm geometry .]
+
+    # Hide scrollbars so they do not steal height/width
+    grid remove .hx
+    grid remove .hy
+
+    .c configure -width $w -height $h
+
+    # Toolbar is packed above .cframe; give the window enough height
+    set tbh 0
+    if {[winfo exists .toolbar]} {
+        set tbh [winfo reqheight .toolbar]
+    }
+    if {[winfo exists .tools]} {
+        set tbh [expr {$tbh + [winfo reqheight .tools]}]
+    }
+    if {[winfo exists .style]} {
+        set tbh [expr {$tbh + [winfo reqheight .style]}]
+    }
+    if {$tbh < 40} { set tbh 80 }
+
+    set sw [winfo screenwidth .]
+    set sh [winfo screenheight .]
+    set gw [expr {min($w + 16, $sw - 10)}]
+    set gh [expr {min($h + $tbh + 16, $sh - 10)}]
+    wm geometry . ${gw}x${gh}
     update idletasks
     update
-    after 100 {set ::_bt_grab_ready 1}
+    after 50 {set ::_bt_grab_ready 1}
     vwait ::_bt_grab_ready
 
     set cfgdir [file join $::env(HOME) .config burnt-tickle]
@@ -866,43 +960,41 @@ proc export_png {{filename ""}} {
     set winId [winfo id .c]
     set grabbed 0
 
-    # Step 1: grab full canvas widget
     if {[catch {exec import -window $winId $tmp} err1] == 0 && [file exists $tmp]} {
-        # Step 2: crop to image size (top-left), drop margins
+        # Crop to exact image size from top-left of canvas widget
         if {[catch {
             exec magick $tmp -crop ${w}x${h}+0+0 +repage $filename
-        } errCrop] == 0 && [file exists $filename]} {
+        } errC] == 0 && [file exists $filename]} {
             puts "SUCCESS (import+magick crop ${w}x${h}): wrote $filename"
             set grabbed 1
-        } elseif {[catch {
-            exec convert $tmp -crop ${w}x${h}+0+0 +repage $filename
-        } errCrop2] == 0 && [file exists $filename]} {
-            puts "SUCCESS (import+convert crop ${w}x${h}): wrote $filename"
-            set grabbed 1
         } else {
-            puts "crop failed: $errCrop / $errCrop2"
+            puts "crop failed: $errC"
+            # If grab was already exact size, keep it
+            if {[catch {
+                set probe [image create photo -file $tmp]
+                set pw [$probe cget -width]
+                set ph [$probe cget -height]
+                image delete $probe
+                if {$pw == $w && $ph == $h} {
+                    file copy -force $tmp $filename
+                    set grabbed 1
+                    puts "SUCCESS (import exact ${w}x${h}): wrote $filename"
+                }
+            }]} {
+                # ignore
+            }
         }
         catch {file delete -force $tmp}
     } else {
         puts "import failed: $err1"
     }
 
-    # Backup: scrot focused window (may still include margins; last resort)
-    if {!$grabbed} {
-        if {[catch {
-            raise .
-            focus -force .
-            update
-            exec scrot -u -o $tmp
-            exec magick $tmp -crop ${w}x${h}+0+0 +repage $filename
-        } err2] == 0 && [file exists $filename]} {
-            puts "SUCCESS (scrot+magick crop ${w}x${h}): wrote $filename"
-            set grabbed 1
-        } else {
-            puts "scrot path failed: $err2"
-        }
-        catch {file delete -force $tmp}
-    }
+    # Restore UI
+    .c configure -width $old_cw -height $old_ch
+    grid .hx -in .cframe -row 1 -column 0 -sticky ew
+    grid .hy -in .cframe -row 0 -column 1 -sticky ns
+    wm geometry . $oldgeom
+    update idletasks
 
     if {$grabbed} {
         tk_messageBox -icon info -title "Exported" \
@@ -913,6 +1005,7 @@ proc export_png {{filename ""}} {
     puts "Falling back to pure-Tk export..."
     export_png_fallback $filename
 }
+#---
 # Bresenham line
 proc bresenham_line {photo x1 y1 x2 y2 color} {
     set dx [expr {abs($x2 - $x1)}]
