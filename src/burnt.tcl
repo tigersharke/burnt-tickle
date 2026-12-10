@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.1.6"
+set ::app(version)     "0.1.7"
 
 set ::tool             "arrow"
 set ::color           "#ff3333"
@@ -685,6 +685,18 @@ proc start_draw {x y} {
     set ::temp_item ""
 }
 
+proc ellipse_path {x1 y1 x2 y2} {
+    set cx [expr {($x1 + $x2) / 2.0}]
+    set cy [expr {($y1 + $y2) / 2.0}]
+    set rx [expr {abs($x2 - $x1) / 2.0}]
+    set ry [expr {abs($y2 - $y1) / 2.0}]
+    if {$rx < 0.5} { set rx 0.5 }
+    if {$ry < 0.5} { set ry 0.5 }
+    return [list M $cx [expr {$cy - $ry}] \
+                 A $rx $ry 0 1 1 $cx [expr {$cy + $ry}] \
+                 A $rx $ry 0 1 1 $cx [expr {$cy - $ry}] Z]
+}
+
 proc motion_draw {x y {state 0}} {
     if {!$::drawing} return
 
@@ -884,6 +896,22 @@ proc undo_last {} {
 proc marker_font {} {
     return [list $::text_font $::text_size]
 }
+proc circle_coords {cx cy rad {n 0}} {
+    if {$rad < 1.0} { set rad 1.0 }
+    if {$n <= 0} {
+        # More segments for small circles so they do not look faceted
+        set n [expr {max(64, int(ceil($rad * 6.0)))}]
+        if {$n > 128} { set n 128 }
+    }
+    set pts {}
+    for {set i 0} {$i <= $n} {incr i} {
+        set a [expr {6.28318530718 * double($i) / double($n)}]
+        lappend pts \
+            [expr {$cx + $rad * cos($a)}] \
+            [expr {$cy + $rad * sin($a)}]
+    }
+    return $pts
+}
 
 proc place_numbered_marker {x y} {
     set n $::marker_next
@@ -892,37 +920,49 @@ proc place_numbered_marker {x y} {
 
     set tw [font measure $fnt $label]
     set th [font metrics $fnt -linespace]
-    # Radius from text size so 1..99 stay inside the circle
-    set rad [expr {max(12.0, max($tw, $th) * $::marker_radius_pad * 0.55 + $::thickness)}]
+    # Slightly roomy so 1–2 digits stay inside for varied fonts
+    set rad [expr {
+        max(14.0, 0.5 * hypot($tw, $th) * 1.35 + max(2.0, $::thickness) + 3.0)
+    }]
 
-    set x1 [expr {$x - $rad}]
-    set y1 [expr {$y - $rad}]
-    set x2 [expr {$x + $rad}]
-    set y2 [expr {$y + $rad}]
-
-    # Filled circle (ellipse path or oval — path matches your other tools)
-    set circ [.c create path [ellipse_path $x1 $y1 $x2 $y2] \
+    set circ [.c create polyline [circle_coords $x $y $rad] \
         -fill $::color \
         -stroke $::color \
         -strokewidth 1 \
         -tags [list annotation marker]]
 
-    # Centered number — use a contrasting fill if you prefer; white on strong colors
-    set txtcol "#ffffff"
     set tid [.c create text $x $y \
         -text $label \
-        -fill $txtcol \
+        -fill "#ffffff" \
         -anchor center \
         -font $fnt \
         -tags [list annotation marker]]
+    .c raise $tid
 
-    # One undo step removes both items
+    # If text still sticks out, grow disk once from real bbox
+    set bb [.c bbox $tid]
+    if {$bb ne ""} {
+        set halfw [expr {([lindex $bb 2] - [lindex $bb 0]) / 2.0 + 4.0}]
+        set halfh [expr {([lindex $bb 3] - [lindex $bb 1]) / 2.0 + 4.0}]
+        set need [expr {max($halfw, $halfh)}]
+        if {$need > $rad} {
+            set rad $need
+            .c delete $circ
+            set circ [.c create polyline [circle_coords $x $y $rad] \
+                -fill $::color \
+                -stroke $::color \
+                -strokewidth 1 \
+                -tags [list annotation marker]]
+            .c raise $tid
+        }
+    }
+
     lappend ::undo_stack [list $circ $tid]
-
     incr ::marker_next
     set_status "Placed marker $label. Next: $::marker_next"
     return [list $circ $tid]
 }
+
 
 # ------------------------------------------------------------
 # PNG Export with annotation rendering
