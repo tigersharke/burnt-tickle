@@ -51,6 +51,11 @@ set ::pending_text_x {}
 set ::pending_text_y {}
 set ::text_entry_value ""
 
+set ::status_text "Ready."
+
+set ::marker_next 1
+set ::marker_radius_pad 1.15
+
 # ------------------------------------------------------------
 # Utility
 # ------------------------------------------------------------
@@ -251,7 +256,7 @@ proc show_text_preview {x y} {
 # ------------------------------------------------------------
 proc create_ui {} {
     wm title . "$::app(name) $::app(version)"
-    wm geometry . 1200x800
+    wm geometry . 1920x1080
 
     # Toolbar
     # Row 1: capture + file actions
@@ -283,6 +288,7 @@ proc create_ui {} {
         foval  {Filled oval}
         hoval  {Highlight oval}
         text   Text
+		marker {number}
     } {
         ttk::button .tools.$t -text $label -command [list set_tool $t]
         pack .tools.$t -side left -padx 2
@@ -313,8 +319,23 @@ proc create_ui {} {
     pack .style.cl .style.color .style.tl .style.thickness \
          .style.tsl .style.textsize .style.tfl .style.textfont \
          -side left -padx 3
+    ttk::label .style.ml -text "Next #:"
+    ttk::spinbox .style.marker -from 1 -to 999 -textvariable ::marker_next -width 4
+    ttk::button .style.mreset -text "Reset #" -command {
+        set ::marker_next 1
+        set_status "Marker counter reset to 1."
+    }
+    pack .style.ml .style.marker .style.mreset -side left -padx 3
+
+	# Status
+    ttk::frame .status
+    pack .status -side bottom -fill x
+    ttk::label .status.l -textvariable ::status_text -anchor w
+    pack .status.l -side left -padx 6 -pady 2
+
     # Canvas + scrollbars
     ttk::frame .cframe
+    pack .status -side bottom -fill x
     pack .cframe -side top -fill both -expand 1
 
     tkp::canvas .c -background #2a2a2a -highlightthickness 0 \
@@ -333,8 +354,8 @@ proc create_ui {} {
 
     # Bindings
     bind .c <ButtonPress-1>   { start_draw %x %y }
-    bind .c <B1-Motion>       { motion_draw %x %y }
-    bind .c <ButtonRelease-1> { end_draw %x %y }
+    bind .c <B1-Motion>       { motion_draw %x %y %s }
+    bind .c <ButtonRelease-1> { end_draw %x %y %s }
 
     bind . <Key-a> { set_tool arrow }
     bind . <Key-r> { set_tool rect }
@@ -410,6 +431,9 @@ proc load_photo_any {path} {
         }
         catch {image delete $img}
     }
+
+    set_status "Scaling / converting capture for the editor…"
+    puts "load_photo_any: $path"
 
     set cfgdir [file join $::env(HOME) .config burnt-tickle]
     file mkdir $cfgdir
@@ -503,6 +527,7 @@ proc load_image_file {path} {
         set msg "Cannot read image:\n$path"
         puts $msg
         tk_messageBox -icon error -title "Load failed" -message $msg
+	    set_status "Load failed."
         return
     }
 
@@ -517,6 +542,7 @@ proc load_image_file {path} {
         set msg "Tk could not load image:\n$path"
         puts $msg
         tk_messageBox -icon error -title "Load failed" -message $msg
+        set_status "Load failed."
         return
     }
 
@@ -528,6 +554,7 @@ proc load_image_file {path} {
     puts "Loaded image $path (${::img_width}x${::img_height})"
 
     fit_window_to_image
+    set_status "Loaded ${::img_width}x${::img_height}. Hold Shift for constrained shapes."
 }
 proc fit_window_to_image {} {
     if {![info exists ::img_width] || $::img_width < 1} return
@@ -597,6 +624,10 @@ proc load_test_image {} {
     .c configure -scrollregion [list 0 0 $w $h]
     puts "Loaded image $path (${::img_width}x${::img_height})"
 }
+proc set_status {msg} {
+    set ::status_text $msg
+    catch {update idletasks}
+}
 
 # ------------------------------------------------------------
 # Drawing
@@ -636,6 +667,10 @@ proc draw_arrowhead_item {x2 y2 x1 y1} {
 }
 
 proc start_draw {x y} {
+    if {$::tool eq "marker" || $::tool eq "text"} {
+        set ::drawing 0
+        return
+    }
     set ::drawing 1
     set ::start_x [canvas_x $x]
     set ::start_y [canvas_y $y]
@@ -653,47 +688,47 @@ proc ellipse_path {x1 y1 x2 y2} {
                  A $rx $ry 0 1 1 $cx [expr {$cy - $ry}] Z]
 }
 
-proc motion_draw {x y} {
+proc motion_draw {x y {state 0}} {
     if {!$::drawing} return
 
     set cx [canvas_x $x]
     set cy [canvas_y $y]
 
+    # Bit 0x0001 is Shift on X11 for Tk event state
+    set shift [expr {($state & 0x0001) != 0}]
+    if {$shift} {
+        switch -- $::tool {
+            rect - frect - hrect - oval - foval - hoval {
+                lassign [constrain_point $::start_x $::start_y $cx $cy square] cx cy
+            }
+            arrow {
+                lassign [constrain_point $::start_x $::start_y $cx $cy ortho] cx cy
+            }
+        }
+    }
+
     if {$::temp_item ne ""} {
-    # Delete every temporary item from the previous motion event
-    .c delete temp
-    set ::temp_item ""
+        .c delete temp
+        set ::temp_item ""
     }
 
     switch -- $::tool {
         arrow {
-            # Calculate where the shaft should end (base of the arrowhead)
             set dx [expr {$cx - $::start_x}]
             set dy [expr {$cy - $::start_y}]
             set len [expr {hypot($dx, $dy)}]
-
             if {$len > 1.0} {
                 set ux [expr {$dx / $len}]
                 set uy [expr {$dy / $len}]
-
-                # Same size rule used by the arrowhead
                 set size [expr {max(8.0, $::thickness * 3.0)}]
-
-                # Point at the base of the triangle
                 set bx [expr {$cx - $ux * $size}]
                 set by [expr {$cy - $uy * $size}]
-
                 set coords [list $::start_x $::start_y $bx $by]
             } else {
                 set coords [list $::start_x $::start_y $cx $cy]
             }
-
-            # Shaft (stops at the base of the head)
             set ::temp_item [.c create polyline $coords \
-                {*}[stroke_opts] \
-                -tags temp]
-
-            # Arrowhead (tip still at the real end point)
+                {*}[stroke_opts] -tags temp]
             set arrowid [draw_arrowhead_item $cx $cy $::start_x $::start_y]
             if {$arrowid ne ""} {
                 .c addtag temp withtag $arrowid
@@ -702,61 +737,39 @@ proc motion_draw {x y} {
         rect {
             set ::temp_item [.c create prect \
                 $::start_x $::start_y $cx $cy \
-                {*}[stroke_opts] \
-                -tags temp]
+                {*}[stroke_opts] -tags temp]
         }
         frect {
             set ::temp_item [.c create prect \
                 $::start_x $::start_y $cx $cy \
-                -fill $::color -stroke $::color \
-                -strokewidth 1 \
-                -tags temp]
+                -fill $::color -stroke $::color -strokewidth 1 -tags temp]
         }
         hrect {
             set ::temp_item [.c create prect \
                 $::start_x $::start_y $cx $cy \
                 -fill $::highlight_color \
                 -fillopacity $::highlight_opacity \
-                -stroke "" \
-                -tags temp]
+                -stroke "" -tags temp]
         }
         oval {
-            set ::temp_item [.c create path \
-                [ellipse_path $::start_x $::start_y $cx $cy] \
-                {*}[stroke_opts] \
-                -tags temp]
+            set ::temp_item [.c create path [ellipse_path $::start_x $::start_y $cx $cy] \
+                {*}[stroke_opts] -fill "" -tags temp]
         }
         foval {
-            set ::temp_item [.c create path \
-                [ellipse_path $::start_x $::start_y $cx $cy] \
-                -fill $::color -stroke $::color \
-                -strokewidth 1 \
-                -tags temp]
+            set ::temp_item [.c create path [ellipse_path $::start_x $::start_y $cx $cy] \
+                -fill $::color -stroke $::color -strokewidth 1 -tags temp]
         }
         hoval {
-            set ::temp_item [.c create path \
-                [ellipse_path $::start_x $::start_y $cx $cy] \
+            set ::temp_item [.c create path [ellipse_path $::start_x $::start_y $cx $cy] \
                 -fill $::highlight_color \
                 -fillopacity $::highlight_opacity \
-				-stroke "" \
-                -tags temp]
+                -stroke "" -tags temp]
         }
-        pencil {
-            if {$::temp_item eq ""} {
-                set ::temp_item [.c create line \
-                    $::start_x $::start_y $cx $cy \
-                    -fill $::color -width $::thickness \
-                    -tags [list stroke temp]]
-            } else {
-                .c coords $::temp_item {*}[.c coords $::temp_item] $cx $cy
-            }
-            set ::start_x $cx
-            set ::start_y $cy
-        }
+        default {}
     }
 }
 
-proc end_draw {x y} {
+proc end_draw {x y {state 0}} {
     if {!$::drawing} return
     set ::drawing 0
 
@@ -769,6 +782,12 @@ proc end_draw {x y} {
         }
         set ::temp_item ""
     }
+    if {$::tool eq "marker"} {
+        set cx [canvas_x $x]
+        set cy [canvas_y $y]
+        place_numbered_marker $cx $cy
+        return
+    }
 
     if {$::tool eq "text"} {
         set ::pending_text_x [canvas_x $x]
@@ -779,6 +798,54 @@ proc end_draw {x y} {
         .style.textentry selection range 0 end
         return
     }
+}
+
+proc constrain_point {x0 y0 x1 y1 mode} {
+    # mode: square | ortho
+    # square: equal |dx|,|dy| (rects/ovals)
+    # ortho: snap to horizontal, vertical, or 45-degree (arrows)
+    set dx [expr {$x1 - $x0}]
+    set dy [expr {$y1 - $y0}]
+
+    if {$mode eq "square"} {
+        set adx [expr {abs($dx)}]
+        set ady [expr {abs($dy)}]
+        set s [expr {max($adx, $ady)}]
+        set sx [expr {$dx < 0 ? -1 : 1}]
+        set sy [expr {$dy < 0 ? -1 : 1}]
+        if {$adx == 0 && $ady == 0} {
+            return [list $x1 $y1]
+        }
+        return [list [expr {$x0 + $s * $sx}] [expr {$y0 + $s * $sy}]]
+    }
+
+    if {$mode eq "ortho"} {
+        set adx [expr {abs($dx)}]
+        set ady [expr {abs($dy)}]
+        if {$adx == 0 && $ady == 0} {
+            return [list $x1 $y1]
+        }
+        # Near 45° if the smaller component is at least ~half the larger
+        if {$adx > 0 && $ady > 0 && $adx * 2 >= $ady && $ady * 2 >= $adx} {
+            set s [expr {min($adx, $ady)}]
+            set sx [expr {$dx < 0 ? -1 : 1}]
+            set sy [expr {$dy < 0 ? -1 : 1}]
+            return [list [expr {$x0 + $s * $sx}] [expr {$y0 + $s * $sy}]]
+        }
+        if {$adx >= $ady} {
+            return [list $x1 $y0]
+        }
+        return [list $x0 $y1]
+    }
+
+    return [list $x1 $y1]
+}
+
+proc shift_down {} {
+    return [expr {
+        [info exists ::tk::Priv(shiftdown)] ? 0 :
+        ([lsearch -exact [list {*}[bind .c]] Shift] >= 0 ? 0 : 0)
+    }]
 }
 
 proc create_annotation_text {x y txt} {
@@ -819,9 +886,61 @@ proc create_annotation_text {x y txt} {
 
 proc undo_last {} {
     if {[llength $::undo_stack] == 0} return
-    set id [lindex $::undo_stack end]
+    set top [lindex $::undo_stack end]
     set ::undo_stack [lrange $::undo_stack 0 end-1]
-    catch { .c delete $id }
+    if {[llength $top] == 1 || [string is integer -strict $top]} {
+        # one id (integer) or single-element list
+        foreach id $top {
+            catch {.c delete $id}
+        }
+    } else {
+        foreach id $top {
+            catch {.c delete $id}
+        }
+    }
+    set_status "Undo."
+}
+proc marker_font {} {
+    return [list $::text_font $::text_size]
+}
+
+proc place_numbered_marker {x y} {
+    set n $::marker_next
+    set label [format "%d" $n]
+    set fnt [marker_font]
+
+    set tw [font measure $fnt $label]
+    set th [font metrics $fnt -linespace]
+    # Radius from text size so 1..99 stay inside the circle
+    set rad [expr {max(12.0, max($tw, $th) * $::marker_radius_pad * 0.55 + $::thickness)}]
+
+    set x1 [expr {$x - $rad}]
+    set y1 [expr {$y - $rad}]
+    set x2 [expr {$x + $rad}]
+    set y2 [expr {$y + $rad}]
+
+    # Filled circle (ellipse path or oval — path matches your other tools)
+    set circ [.c create path [ellipse_path $x1 $y1 $x2 $y2] \
+        -fill $::color \
+        -stroke $::color \
+        -strokewidth 1 \
+        -tags [list annotation marker]]
+
+    # Centered number — use a contrasting fill if you prefer; white on strong colors
+    set txtcol "#ffffff"
+    set tid [.c create text $x $y \
+        -text $label \
+        -fill $txtcol \
+        -anchor center \
+        -font $fnt \
+        -tags [list annotation marker]]
+
+    # One undo step removes both items
+    lappend ::undo_stack [list $circ $tid]
+
+    incr ::marker_next
+    set_status "Placed marker $label. Next: $::marker_next"
+    return [list $circ $tid]
 }
 
 # ------------------------------------------------------------
