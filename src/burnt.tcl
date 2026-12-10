@@ -62,9 +62,9 @@ set ::marker_radius_pad 1.15
 proc load_extra_fonts {} {
     set extras {}
     set candidates [list \
-        [file join $::env(HOME) .config burnt-tickle fonts.conf] \
+        [file join [config_dir] fonts.conf] \
         [file join [file dirname [file normalize [info script]]] burnt-tickle-fonts.conf] \
-    ]
+	]
     foreach path $candidates {
         if {![file readable $path]} continue
         set fh [open $path r]
@@ -264,7 +264,7 @@ proc config_dir {} {
     if {[file isdirectory $classic]} {
         return $classic
     }
-    return [file join $home .config burnt-tickle]
+    return [file join [config_dir] burnt-tickle.conf]
 }
 
 proc config_path {} {
@@ -288,7 +288,7 @@ proc capture_fullscreen {} {
     set sh [winfo screenheight .]
     puts "Target fullscreen: ${sw}x${sh}"
 
-    set cfgdir [file join $::env(HOME) .config burnt-tickle]
+    set cfgdir [config_dir]
     file mkdir $cfgdir
     set tmp [file join $cfgdir burnt-tickle-capture.png]
     catch {file delete -force $tmp}
@@ -339,7 +339,7 @@ proc capture_fullscreen {} {
 proc capture_region {} {
     update idletasks
 
-    set cfgdir [file join $::env(HOME) .config burnt-tickle]
+    set cfgdir [config_dir]
     if {[catch {file mkdir $cfgdir} errMk]} {
         set msg "Cannot create config dir:\n$cfgdir\n$errMk"
         puts $msg
@@ -615,7 +615,7 @@ proc load_photo_any {path} {
     set_status "Scaling / converting capture for the editor…"
     puts "load_photo_any: $path"
 
-    set cfgdir [file join $::env(HOME) .config burnt-tickle]
+    set cfgdir [config_dir]
     file mkdir $cfgdir
     set ppm [file join $cfgdir load-tmp.ppm]
 
@@ -1286,7 +1286,7 @@ proc export_png {{filename ""}} {
     after 20 {set ::_bt_grab_ready 1}
     vwait ::_bt_grab_ready
 
-    set cfgdir [file join $::env(HOME) .config burnt-tickle]
+    set cfgdir [config_dir]
     file mkdir $cfgdir
     set tmp [file join $cfgdir export-grab.png]
     catch {file delete -force $tmp}
