@@ -1,0 +1,36 @@
+# Burnt Tickle configuration
+# ---------------------------
+# Copy of this file is installed as:
+#   ~/.config/burnt-tickle/burnt-tickle.conf
+# or, if you create that directory first:
+#   ~/.burnt-tickle/burnt-tickle.conf
+#
+# Uncomment a line (remove the leading #) to override a default.
+# Unknown keys are ignored. Invalid values are ignored.
+#
+# Legacy: fonts.conf (one font name per line) is still read if present,
+# then merged. Prefer text_fonts below; fonts.conf may be removed later.
+
+# --- Text ---
+# text_font = DejaVu Sans
+# text_size = 14
+# text_fonts = DejaVu Sans, Noto Sans, Bangers, Chewy, Times
+
+# --- Drawing ---
+# color = #ff3333
+# thickness = 3
+# highlight_color = #FFFF00
+# highlight_opacity = 0.35
+
+# --- Markers ---
+# marker_next = 1
+# marker_radius_pad = 1.35
+
+# --- Capture editor limits (0 = use built-in default) ---
+# capture_max_width = 1920
+# capture_max_height = 1080
+
+# --- Export / tools (optional; empty = auto-detect) ---
+# export_dir =
+# open_with =
+# # example: open_with = /usr/local/bin/feh

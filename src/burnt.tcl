@@ -37,9 +37,9 @@ set ::start_y          0
 set ::temp_item        ""
 
 set ::text_size 14
-set ::text_font "Sans"
+set ::text_font "DejaVu Sans"
 
-set ::text_fonts_default {Bangers Chewy Times Sans}
+set ::text_fonts_default {Bangers Chewy Times "DejaVu Sans"}
 
 set ::highlight_color "#FFFF00"   ;# yellow
 set ::highlight_opacity 0.35
@@ -81,6 +81,170 @@ proc load_extra_fonts {} {
     return $extras
 }
 
+proc example_conf_path {} {
+    # Dev tree: <repo>/share/burnt-tickle.conf.example
+    set scriptDir [file dirname [file normalize [info script]]]
+    set candidates [list \
+        [file join $scriptDir .. share burnt-tickle.conf.example] \
+        [file join $scriptDir share burnt-tickle.conf.example] \
+        [file join $::env(PREFIX) share burnt-tickle burnt-tickle.conf.example] \
+    ]
+    if {[info exists ::env(PREFIX)] == 0} {
+        # PREFIX may be unset in dev
+        set candidates [lrange $candidates 0 1]
+    }
+    foreach c $candidates {
+        if {[file readable $c]} { return $c }
+    }
+    return ""
+}
+
+proc ensure_user_config {} {
+    set dir [config_dir]
+    if {![file isdirectory $dir]} {
+        file mkdir $dir
+    }
+    set conf [config_path]
+    if {[file exists $conf]} {
+        return $conf
+    }
+    set ex [example_conf_path]
+    if {$ex ne "" && [file readable $ex]} {
+        file copy -force $ex $conf
+        puts "Created $conf from example"
+    } else {
+        # Minimal stub if example not packaged
+        set fh [open $conf w]
+        puts $fh "# Burnt Tickle config — see burnt-tickle.conf.example"
+        close $fh
+        puts "Created minimal $conf"
+    }
+    return $conf
+}
+
+proc config_apply_defaults {} {
+    # Only keys we allow from the file (already set in app; this documents them)
+    set ::burnt_conf_keys {
+        text_font text_size text_fonts
+        color thickness highlight_color highlight_opacity
+        marker_next marker_radius_pad
+        capture_max_width capture_max_height
+        export_dir open_with
+    }
+}
+
+proc config_set_key {key val} {
+    switch -- $key {
+        text_font {
+            if {$val ne ""} { set ::text_font $val }
+        }
+        text_size {
+            if {[string is integer -strict $val] && $val >= 6 && $val <= 128} {
+                set ::text_size $val
+            } else { puts "config: bad text_size: $val" }
+        }
+        text_fonts {
+            set lst {}
+            foreach f [split $val ,] {
+                set f [string trim $f]
+                if {$f ne ""} { lappend lst $f }
+            }
+            if {[llength $lst]} { set ::text_fonts_from_conf $lst }
+        }
+        color {
+            if {[regexp {^#[0-9A-Fa-f]{3,8}$} $val] || $val ne ""} {
+                set ::color $val
+            }
+        }
+        thickness {
+            if {[string is integer -strict $val] && $val >= 1 && $val <= 40} {
+                set ::thickness $val
+            } else { puts "config: bad thickness: $val" }
+        }
+        highlight_color {
+            if {$val ne ""} { set ::highlight_color $val }
+        }
+        highlight_opacity {
+            if {[string is double -strict $val] && $val >= 0.0 && $val <= 1.0} {
+                set ::highlight_opacity $val
+            } else { puts "config: bad highlight_opacity: $val" }
+        }
+        marker_next {
+            if {[string is integer -strict $val] && $val >= 1 && $val <= 9999} {
+                set ::marker_next $val
+            }
+        }
+        marker_radius_pad {
+            if {[string is double -strict $val] && $val >= 1.0 && $val <= 3.0} {
+                set ::marker_radius_pad $val
+            }
+        }
+        capture_max_width {
+            if {[string is integer -strict $val] && $val >= 0 && $val <= 10000} {
+                set ::capture_max_width $val
+            }
+        }
+        capture_max_height {
+            if {[string is integer -strict $val] && $val >= 0 && $val <= 10000} {
+                set ::capture_max_height $val
+            }
+        }
+        export_dir {
+            set ::export_dir $val
+        }
+        open_with {
+            set ::open_with $val
+        }
+        default {
+            puts "config: unknown key '$key' ignored"
+        }
+    }
+}
+
+proc load_user_config {} {
+    config_apply_defaults
+    set ::text_fonts_from_conf {}
+    set ::capture_max_width 1920
+    set ::capture_max_height 1080
+    set ::export_dir ""
+    set ::open_with ""
+
+    ensure_user_config
+    set conf [config_path]
+    if {![file readable $conf]} { return }
+
+    set fh [open $conf r]
+    set lineno 0
+    while {[gets $fh line] >= 0} {
+        incr lineno
+        set line [string trim $line]
+        if {$line eq "" || [string match "#*" $line]} { continue }
+        # strip inline comment optional: key = val # note
+        if {[regexp {^([^#=]+)=(.*)$} $line -> k v]} {
+            set k [string trim $k]
+            set v [string trim $v]
+            # remove trailing comment on value
+            if {[regexp {^([^#]+)} $v -> v2]} { set v [string trim $v2] }
+            config_set_key $k $v
+        } else {
+            puts "config: $conf:$lineno: cannot parse: $line"
+        }
+    }
+    close $fh
+
+    # Legacy fonts.conf (deprecated)
+    set legacy [file join [config_dir] fonts.conf]
+    if {[file readable $legacy]} {
+        puts "Note: fonts.conf is deprecated; use text_fonts in burnt-tickle.conf"
+        set fh [open $legacy r]
+        while {[gets $fh line] >= 0} {
+            set line [string trim $line]
+            if {$line eq "" || [string match "#*" $line]} { continue }
+            lappend ::text_fonts_from_conf $line
+        }
+        close $fh
+    }
+}
 proc merged_text_fonts {} {
     set out $::text_fonts_default
     foreach f [load_extra_fonts] {
@@ -89,6 +253,22 @@ proc merged_text_fonts {} {
         }
     }
     return $out
+}
+proc config_dir {} {
+    if {[info exists ::env(BURNT_TICKLE_HOME)] &&
+        $::env(BURNT_TICKLE_HOME) ne ""} {
+        return [file normalize $::env(BURNT_TICKLE_HOME)]
+    }
+    set home $::env(HOME)
+    set classic [file join $home .burnt-tickle]
+    if {[file isdirectory $classic]} {
+        return $classic
+    }
+    return [file join $home .config burnt-tickle]
+}
+
+proc config_path {} {
+    return [file join [config_dir] burnt-tickle.conf]
 }
 
 proc canvas_x {x} { .c canvasx $x }
