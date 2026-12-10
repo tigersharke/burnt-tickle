@@ -13,9 +13,12 @@ A lightweight screenshot and annotation tool written in Tcl/Tk (with tkpath).
 ## Status
 
 - ~~Early development. The interactive annotation canvas and export paths are still being built.~~
-- Test canvas annotation with png export works. Captures had worked but final
+- Test canvas annotation with png export works. ~~Captures had worked but final
 adjustments seem to have broken it, it seems likely missing capability of tkpath or some other 
-unintentionally missing part.
+unintentionally missing part.~~
+- Captures via fullscreen or region up to fullscreen size function with annotations and export.
+- UI is functional but a little clunky, possibly the primary focus for improvements.
+- Captures are a bit slow from selection to visible copy in tool.
 
 ## Requirements
 
