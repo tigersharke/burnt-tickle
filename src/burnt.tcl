@@ -247,8 +247,8 @@ proc load_user_config {} {
 }
 proc merged_text_fonts {} {
     set out $::text_fonts_default
-    foreach f [load_extra_fonts] {
-        if {$f ni $out} {
+    foreach f [concat $::text_fonts_from_conf [load_extra_fonts]] {
+        if {$f ne "" && $f ni $out} {
             lappend out $f
         }
     }
@@ -1457,7 +1457,7 @@ proc draw_rect_on_photo {photo coords color width} {
 # Start
 # ------------------------------------------------------------
 create_ui
-#load_test_image
+load_user_config
 
 puts "Burnt Tickle $::app(version) ready."
 puts "Approximate DPI scale factor: [get_dpi_scale]"
