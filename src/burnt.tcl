@@ -463,6 +463,7 @@ proc create_ui {} {
 
     pack .toolbar.capfull .toolbar.capreg -side left -padx 2
     pack .toolbar.export .toolbar.undo -side right -padx 4
+	update_export_state
 
     # Row 2: drawing tools
     ttk::frame .tools
@@ -551,7 +552,13 @@ proc create_ui {} {
     bind . <Key-p> { set_tool pencil }
     bind . <Key-t> { set_tool text }
     bind . <Control-z> undo_last
-    bind . <Control-s> { export_png }
+    bind . <Control-s> {
+    	if {[have_capture]} {
+       	 export_png
+    	} else {
+       		 set_status "Capture the screen or a region before saving."
+    	}
+	}
     bind . <Escape> {
         set ::drawing 0
         catch { .c delete $::temp_item }
@@ -1242,6 +1249,7 @@ proc export_png {{filename ""}} {
         set filename [tk_getSaveFile \
             -defaultextension .png \
             -filetypes {{"PNG files" .png} {"All files" *}} \
+            -initialdir $initdir \
             -title "Export PNG - Burnt Tickle"]
         puts "User chose: '$filename'"
         if {$filename eq ""} {
@@ -1257,6 +1265,12 @@ proc export_png {{filename ""}} {
         set msg "No image loaded to export."
         puts $msg
         tk_messageBox -icon error -title "Export failed" -message $msg
+        return
+    }
+    if {![have_capture]} {
+        set msg "Nothing to export. Capture the screen or a region first."
+        puts $msg
+        tk_messageBox -icon info -title "Export" -message $msg
         return
     }
 
@@ -1356,6 +1370,20 @@ proc export_png {{filename ""}} {
     export_png_fallback $filename
 }
 #---
+proc have_capture {} {
+    set base [lindex [.c find withtag baseimage] 0]
+    return [expr {$base ne ""}]
+}
+
+proc update_export_state {} {
+    if {[winfo exists .toolbar.export]} {
+        if {[have_capture]} {
+            .toolbar.export state !disabled
+        } else {
+            .toolbar.export state disabled
+        }
+    }
+}
 # Bresenham line
 proc bresenham_line {photo x1 y1 x2 y2 color} {
     set dx [expr {abs($x2 - $x1)}]

@@ -31,6 +31,11 @@
 # capture_max_height = 1080
 
 # --- Export / tools (optional; empty = auto-detect) ---
-# export_dir =
-# open_with =
-# # example: open_with = /usr/local/bin/feh
+# Default save folder for the Export dialog.
+# If unset or commented, Burnt Tickle uses the config directory:
+#   ~/.config/burnt-tickle
+#   or ~/.burnt-tickle if that directory exists
+# export_dir = /home/you/Pictures
+#
+# Optional viewer after export (full path), e.g. feh:
+# open_with = /usr/local/bin/feh
