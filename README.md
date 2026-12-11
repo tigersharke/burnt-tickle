@@ -19,7 +19,11 @@ unintentionally missing part.~~
 - Test canvas removed.
 - Captures via fullscreen or region up to fullscreen size function with annotations and export.
 - UI is functional but a little clunky, possibly the primary focus for improvements.
-- Captures are a bit slow from selection to visible copy in tool.
+- ~~Captures are a bit slow from selection to visible copy in tool.~~
+- Captures are faster than previous.
+- Config file read + save + examples file with defaults mentioned.
+- Colored numeric labels which auto advance, can be reset or set at specific values.
+- Checkerboard background for capture space and visible when expanded beyond small captures.
 
 ## Requirements
 

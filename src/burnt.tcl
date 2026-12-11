@@ -57,9 +57,76 @@ set ::status_text "Ready."
 set ::marker_next 1
 set ::marker_radius_pad 1.15
 
+set ::checker_tile ""     ;# small photo
+set ::checker_bg   ""     ;# full-size (or viewport-size) photo
+set ::checker_cell 16
+set ::checker_c1   "#909090"
+set ::checker_c2   "#646464"
+
 # ------------------------------------------------------------
 # Utility
 # ------------------------------------------------------------
+proc make_checker_tile {} {
+    if {$::checker_tile ne "" && [catch {image inuse $::checker_tile}] == 0} {
+        return $::checker_tile
+    }
+    set s $::checker_cell
+    set h [expr {$s / 2}]
+    set tile [image create photo -width $s -height $s]
+    # Four quadrants
+    $tile put $::checker_c1 -to 0 0 $h $h
+    $tile put $::checker_c2 -to $h 0 $s $h
+    $tile put $::checker_c2 -to 0 $h $h $s
+    $tile put $::checker_c1 -to $h $h $s $s
+    set ::checker_tile $tile
+    return $tile
+}
+
+proc refresh_checker {} {
+    if {![winfo exists .c]} return
+
+    set tile [make_checker_tile]
+    set s $::checker_cell
+
+    # Cover the scrollregion at least; fall back to widget size
+    set w [winfo width .c]
+    set h [winfo height .c]
+    if {$w < 2} { set w 400 }
+    if {$h < 2} { set h 300 }
+
+    if {[info exists ::img_width] && $::img_width > $w} {
+        set w $::img_width
+    }
+    if {[info exists ::img_height] && $::img_height > $h} {
+        set h $::img_height
+    }
+
+    # Round up to whole cells so the pattern stays aligned
+    set w [expr {((int($w) + $s - 1) / $s) * $s}]
+    set h [expr {((int($h) + $s - 1) / $s) * $s}]
+
+    if {$::checker_bg ne ""} {
+        catch {image delete $::checker_bg}
+        set ::checker_bg ""
+    }
+    set bg [image create photo -width $w -height $h]
+    set ::checker_bg $bg
+
+    for {set y 0} {$y < $h} {incr y $s} {
+        for {set x 0} {$x < $w} {incr x $s} {
+            $bg copy $tile -to $x $y
+        }
+    }
+
+    .c delete checker
+    .c create image 0 0 -image $bg -anchor nw -tags checker
+    .c lower checker
+    # Keep capture above the board
+    if {[llength [.c find withtag baseimage]]} {
+        .c raise baseimage checker
+    }
+}
+
 proc load_extra_fonts {} {
     set extras {}
     set candidates [list \
@@ -458,6 +525,7 @@ proc create_ui {} {
         -command capture_region
     ttk::button .toolbar.export  -text "Save PNG" \
         -command export_png
+	.toolbar.export state disabled
     ttk::button .toolbar.undo    -text "Undo" \
         -command undo_last
 
@@ -541,6 +609,10 @@ proc create_ui {} {
 
     grid rowconfigure    .cframe 0 -weight 1
     grid columnconfigure .cframe 0 -weight 1
+
+    refresh_checker
+    bind .c <Configure> { refresh_checker }
+    update_export_state
 
     # Bindings
     bind .c <ButtonPress-1>   { start_draw %x %y }
@@ -751,6 +823,8 @@ proc load_image_file {path} {
 
     fit_window_to_image
     set_status "Loaded ${::img_width}x${::img_height}. Hold Shift for constrained shapes."
+    refresh_checker
+    update_export_state
 }
 proc fit_window_to_image {} {
     if {![info exists ::img_width] || $::img_width < 1} return
@@ -1238,6 +1312,11 @@ proc export_png_fallback {filename} {
 proc export_png {{filename ""}} {
     puts "=== export_png called ==="
 
+    if {![have_capture]} {
+        set_status "Capture the screen or a region before saving."
+        return
+    }
+
     if {$filename eq ""} {
         set initdir ""
         if {[info exists ::export_dir] && $::export_dir ne ""} {
@@ -1371,17 +1450,21 @@ proc export_png {{filename ""}} {
 }
 #---
 proc have_capture {} {
+    if {![winfo exists .c]} {
+        return 0
+    }
     set base [lindex [.c find withtag baseimage] 0]
     return [expr {$base ne ""}]
 }
 
 proc update_export_state {} {
-    if {[winfo exists .toolbar.export]} {
-        if {[have_capture]} {
-            .toolbar.export state !disabled
-        } else {
-            .toolbar.export state disabled
-        }
+    if {![winfo exists .toolbar.export]} {
+			return
+	}
+    if {[have_capture]} {
+       .toolbar.export state !disabled
+    } else {
+       .toolbar.export state disabled
     }
 }
 # Bresenham line
