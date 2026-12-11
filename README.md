@@ -24,6 +24,7 @@ unintentionally missing part.~~
 - Config file read + save + examples file with defaults mentioned.
 - Colored numeric labels which auto advance, can be reset or set at specific values.
 - Checkerboard background for capture space and visible when expanded beyond small captures.
+- Open-with chooser to send saved image direct to feh or gimp or something else.
 
 ## Requirements
 

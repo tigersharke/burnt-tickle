@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.1.7"
+set ::app(version)     "0.1.8"
 
 set ::tool             "arrow"
 set ::color           "#ff3333"
@@ -435,7 +435,7 @@ proc capture_fullscreen {} {
     set oldgeom [wm geometry .]
     wm geometry . +5000+0
     update
-    after 20 {set ::_bt_cap_ready 1}
+    after 8 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
     set ok 0
@@ -491,7 +491,7 @@ proc capture_region {} {
     set oldgeom [wm geometry .]
     wm geometry . +5000+0
     update
-    after 20 {set ::_bt_cap_ready 1}
+    after 8 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
     set ok 0
@@ -596,8 +596,10 @@ proc create_ui {} {
     ttk::button .toolbar.undo    -text "Undo" -command undo_last
 
     pack .toolbar.capfull .toolbar.capreg -side left -padx 2
-    pack .toolbar.export .toolbar.undo -side right -padx 4
-	update_export_state
+    pack .toolbar.undo .toolbar.open .toolbar.export -side right -padx 4
+    update_export_state
+    update_open_with_state
+    rebuild_open_with_menu
 
     rebuild_open_with_menu
 
@@ -1461,7 +1463,7 @@ proc export_png {{filename ""}} {
     wm geometry . ${gw}x${gh}
     update idletasks
     update
-    after 20 {set ::_bt_grab_ready 1}
+    after 8 {set ::_bt_grab_ready 1}
     vwait ::_bt_grab_ready
 
     set cfgdir [config_dir]
