@@ -37,5 +37,6 @@
 #   or ~/.burnt-tickle if that directory exists
 # export_dir = /home/you/Pictures
 #
-# Optional viewer after export (full path), e.g. feh:
-# open_with = /usr/local/bin/feh
+# After Save PNG, use the "Open with" menu (not automatic).
+# Comma-separated commands:
+# open_with = feh, gimp, xdg-open

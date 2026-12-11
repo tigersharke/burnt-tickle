@@ -63,9 +63,64 @@ set ::checker_cell 16
 set ::checker_c1   "#909090"
 set ::checker_c2   "#646464"
 
+set ::last_export_path ""
+set ::open_with_list {feh gimp}
+
 # ------------------------------------------------------------
 # Utility
 # ------------------------------------------------------------
+proc rebuild_open_with_menu {} {
+    if {![winfo exists .toolbar.open.m]} return
+    .toolbar.open.m delete 0 end
+    set n 0
+    foreach cmd $::open_with_list {
+        set cmd [string trim $cmd]
+        if {$cmd eq ""} continue
+        .toolbar.open.m add command -label $cmd \
+            -command [list open_with_file $::last_export_path $cmd]
+        incr n
+    }
+    if {$n == 0} {
+        .toolbar.open.m add command \
+            -label "(set open_with in burnt-tickle.conf)" \
+            -state disabled
+    }
+}
+
+proc update_open_with_state {} {
+    if {![winfo exists .toolbar.open]} return
+    if {$::last_export_path ne "" && [file exists $::last_export_path]} {
+        .toolbar.open state !disabled
+    } else {
+        .toolbar.open state disabled
+    }
+}
+
+proc mark_export_done {path} {
+    set ::last_export_path $path
+    rebuild_open_with_menu
+    update_open_with_state
+    set_status "Saved: $path"
+}
+proc open_with_file {path {cmd ""}} {
+    if {$path eq "" || ![file exists $path]} {
+        set_status "Nothing to open — save a PNG first."
+        return
+    }
+    if {$cmd eq ""} {
+        set cmd [lindex $::open_with_list 0]
+    }
+    if {$cmd eq ""} {
+        set_status "No open_with apps configured."
+        return
+    }
+    if {[catch {exec {*}$cmd $path &} err]} {
+        puts "open_with failed ($cmd): $err"
+        set_status "Open with $cmd failed."
+        return
+    }
+    set_status "Opened with $cmd"
+}
 proc make_checker_tile {} {
     if {$::checker_tile ne "" && [catch {image inuse $::checker_tile}] == 0} {
         return $::checker_tile
@@ -265,7 +320,14 @@ proc config_set_key {key val} {
             set ::export_dir $val
         }
         open_with {
-            set ::open_with $val
+            set lst {}
+            foreach f [split $val ,] {
+                set f [string trim $f]
+                if {$f ne ""} { lappend lst $f }
+            }
+            if {[llength $lst]} {
+                set ::open_with_list $lst
+            }
         }
         default {
             puts "config: unknown key '$key' ignored"
@@ -279,7 +341,8 @@ proc load_user_config {} {
     set ::capture_max_width 1920
     set ::capture_max_height 1080
     set ::export_dir [config_dir]
-    set ::open_with ""
+    set ::open_with_list {feh gimp}
+    set ::last_export_path ""
 
     ensure_user_config
     set conf [config_path]
@@ -526,12 +589,17 @@ proc create_ui {} {
     ttk::button .toolbar.export  -text "Save PNG" \
         -command export_png
 	.toolbar.export state disabled
-    ttk::button .toolbar.undo    -text "Undo" \
-        -command undo_last
+    ttk::menubutton .toolbar.open -text "Open with" -menu .toolbar.open.m
+    menu .toolbar.open.m -tearoff 0
+    .toolbar.open state disabled
+
+    ttk::button .toolbar.undo    -text "Undo" -command undo_last
 
     pack .toolbar.capfull .toolbar.capreg -side left -padx 2
     pack .toolbar.export .toolbar.undo -side right -padx 4
 	update_export_state
+
+    rebuild_open_with_menu
 
     # Row 2: drawing tools
     ttk::frame .tools
@@ -1298,6 +1366,7 @@ proc export_png_fallback {filename} {
     if {[catch {
         $out write $filename -format png
         puts "SUCCESS: wrote $filename"
+        mark_export_done $filename
         tk_messageBox -icon info -title "Exported" \
             -message "Saved to:\n$filename"
     } err]} {
@@ -1440,6 +1509,7 @@ proc export_png {{filename ""}} {
     update idletasks
 
     if {$grabbed} {
+        mark_export_done $filename
         tk_messageBox -icon info -title "Exported" \
             -message "Saved to:\n$filename"
         return
