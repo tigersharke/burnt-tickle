@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.1.8"
+set ::app(version)     "0.1.9"
 
 set ::tool             "arrow"
 set ::color           "#ff3333"
@@ -770,19 +770,27 @@ proc load_photo_any {path} {
         catch {image delete $img}
     }
 
-    set_status "Scaling / converting capture for the editor…"
-    puts "load_photo_any: $path"
+    set mw 1920
+    set mh 1080
+    if {[info exists ::capture_max_width] && $::capture_max_width > 0} {
+        set mw $::capture_max_width
+    }
+    if {[info exists ::capture_max_height] && $::capture_max_height > 0} {
+        set mh $::capture_max_height
+    }
+    set geom "${mw}x${mh}>"
+
+    set_status "Scaling / converting capture for the editor (${mw}x${mh} max)…"
 
     set cfgdir [config_dir]
     file mkdir $cfgdir
     set ppm [file join $cfgdir load-tmp.ppm]
 
-    # Prefer a size Tk can fill in reasonable time (still good for annotation)
-    # 1920x1080> = only shrink if larger
+    # Only shrink if larger than mw x mh
     if {[catch {
-        exec magick $path -resize {1920x1080>} -depth 8 -define ppm:format=6 $ppm
+        exec magick $path -resize $geom -depth 8 -define ppm:format=6 $ppm
     } err] && [catch {
-        exec magick $path -resize {1920x1080>} -depth 8 $ppm
+        exec magick $path -resize $geom -depth 8 $ppm
     } err2]} {
         puts "  magick failed: $err / $err2"
         return ""
@@ -902,21 +910,20 @@ proc fit_window_to_image {} {
     update idletasks
 
     set tbh 0
-    foreach w {.toolbar .tools .style} {
+    foreach w {.toolbar .tools .style .status} {
         if {[winfo exists $w]} {
             incr tbh [winfo reqheight $w]
         }
     }
     if {$tbh < 1} { set tbh 80 }
 
-    # Scrollbars only if image larger than screen client area
     set sw [winfo screenwidth .]
     set sh [winfo screenheight .]
     set maxw [expr {$sw - 16}]
     set maxh [expr {$sh - 48}]
 
-    set need_x [expr {$::img_width  > ($maxw - 8)}]
-    set need_y [expr {$::img_height > ($maxh - $tbh - 8)}]
+    set need_x [expr {$::img_width  > $maxw}]
+    set need_y [expr {$::img_height > ($maxh - $tbh)}]
 
     if {$need_x} {
         grid .hx -in .cframe -row 1 -column 0 -sticky ew
@@ -939,13 +946,14 @@ proc fit_window_to_image {} {
     if {$cw + $sbw > $maxw} { set cw [expr {$maxw - $sbw}] }
     if {$ch + $tbh + $sbh > $maxh} { set ch [expr {$maxh - $tbh - $sbh}] }
 
-    .c configure -width $cw -height $ch
+    .c configure -width $cw -height $ch -highlightthickness 0 -borderwidth 0
     .c configure -scrollregion [list 0 0 $::img_width $::img_height]
     .c xview moveto 0
     .c yview moveto 0
 
-    set gw [expr {$cw + $sbw + 4}]
-    set gh [expr {$ch + $tbh + $sbh + 4}]
+    # No +4 slack: window tracks the image (+ chrome only)
+    set gw [expr {$cw + $sbw}]
+    set gh [expr {$ch + $tbh + $sbh}]
     wm geometry . ${gw}x${gh}
     update idletasks
 }
