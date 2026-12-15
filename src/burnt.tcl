@@ -88,6 +88,9 @@ set ::bt(test_full_methods) {
     import-root
 }
 
+set ::blur_block 12
+set ::spotlight_sigma 8
+
 # ------------------------------------------------------------
 # Utility
 # ------------------------------------------------------------
@@ -104,6 +107,312 @@ set ::bt(test_full_methods) {
 # load_extra_fonts, example_conf_path, ensure_user_config, config_*, load_user_config
 
 # --- capture helpers ---
+proc save_full_base_undo {} {
+    set base [get_base_photo]
+    if {$base eq ""} { return 0 }
+    set patch [image create photo]
+    $patch copy $base
+    lappend ::undo_stack [list blur_patch 0 0 $patch]
+    return 1
+}
+
+# Write Tk photo to PNG via ppm + magick if needed
+proc photo_to_png {photo path} {
+    if {![catch {$photo write $path -format png}]} {
+        return 1
+    }
+    # Fallback: not all builds write png; use magick from ppm stream is heavy—
+    # prefer: write via exec after $photo write -format ppm
+    set ppm $path.ppm
+    if {[catch {$photo write $ppm -format ppm} err]} {
+        bt_log "photo_to_png write ppm failed: $err"
+        return 0
+    }
+    if {[catch {exec -ignorestderr magick $ppm $path} err2]} {
+        bt_log "photo_to_png magick failed: $err2"
+        catch {file delete -force $ppm}
+        return 0
+    }
+    catch {file delete -force $ppm}
+    return 1
+}
+
+proc apply_spotlight_rect {xa ya xb yb} {
+    set base [get_base_photo]
+    if {$base eq ""} {
+        set_status "No image for spotlight."
+        return
+    }
+
+    set x1 [expr {int(min($xa, $xb))}]
+    set y1 [expr {int(min($ya, $yb))}]
+    set x2 [expr {int(max($xa, $xb))}]
+    set y2 [expr {int(max($ya, $yb))}]
+    if {$x1 < 0} { set x1 0 }
+    if {$y1 < 0} { set y1 0 }
+    if {$x2 > $::img_width}  { set x2 $::img_width }
+    if {$y2 > $::img_height} { set y2 $::img_height }
+    if {$x2 <= $x1 || $y2 <= $y1} { return }
+
+    if {![save_full_base_undo]} { return }
+
+    set cfgdir [config_dir]
+    file mkdir $cfgdir
+    set src [file join $cfgdir bt-spot-src.png]
+    set blurred [file join $cfgdir bt-spot-blur.png]
+    set sigma $::spotlight_sigma
+    if {![string is double -strict $sigma] || $sigma < 1} { set sigma 8 }
+
+    if {[photo_to_png $base $src] &&
+        ![catch {exec -ignorestderr magick $src -blur 0x$sigma $blurred} err] &&
+        [file exists $blurred]} {
+
+        # Load blurred full image into base, then restore sharp hole
+        if {[load_png_into_photo $base $blurred]} {
+            set sharp [image create photo]
+            # undo stack top is full pre-blur; copy hole from that patch
+            set top [lindex $::undo_stack end]
+            set full [lindex $top 3]
+            $base copy $full -from $x1 $y1 $x2 $y2 -to $x1 $y1
+            catch {image delete $sharp}
+            set_status "Spotlight rect applied."
+            bt_log "spotlight rect Gaussian sigma=$sigma hole ${x1},${y1}–${x2},${y2}"
+        } else {
+            bt_log "spotlight: failed to reload blurred image"
+            undo_last
+        }
+    } else {
+        bt_log "spotlight: magick blur failed ($err); pixelate outside fallback"
+        apply_pixelate_outside_rect $x1 $y1 $x2 $y2
+    }
+
+    catch {file delete -force $src $blurred}
+}
+
+proc apply_pixelate_outside_rect {x1 y1 x2 y2} {
+    set base [get_base_photo]
+    if {$base eq ""} return
+    # undo already pushed by caller
+    set block $::blur_block
+    if {$block < 4} { set block 8 }
+    set W $::img_width
+    set H $::img_height
+    for {set y 0} {$y < $H} {incr y $block} {
+        set yb [expr {min($y + $block, $H)}]
+        for {set x 0} {$x < $W} {incr x $block} {
+            set xb [expr {min($x + $block, $W)}]
+            set mx [expr {($x + $xb) / 2}]
+            set my [expr {($y + $yb) / 2}]
+            # skip blocks whose center lies inside the clear rect
+            if {$mx >= $x1 && $mx < $x2 && $my >= $y1 && $my < $y2} {
+                continue
+            }
+            if {[catch {set rgb [$base get $mx $my]}]} continue
+            lassign $rgb r g b
+            set color [format "#%02x%02x%02x" $r $g $b]
+            $base put $color -to $x $y $xb $yb
+        }
+        if {($y % ($block * 16)) == 0} { update idletasks }
+    }
+    set_status "Spotlight rect (pixelate fallback)."
+}
+
+proc apply_spotlight_oval {xa ya xb yb} {
+    set base [get_base_photo]
+    if {$base eq ""} {
+        set_status "No image for spotlight."
+        return
+    }
+
+    set x1 [expr {int(min($xa, $xb))}]
+    set y1 [expr {int(min($ya, $yb))}]
+    set x2 [expr {int(max($xa, $xb))}]
+    set y2 [expr {int(max($ya, $yb))}]
+    if {$x1 < 0} { set x1 0 }
+    if {$y1 < 0} { set y1 0 }
+    if {$x2 > $::img_width}  { set x2 $::img_width }
+    if {$y2 > $::img_height} { set y2 $::img_height }
+    if {$x2 <= $x1 || $y2 <= $y1} { return }
+
+    set cx [expr {($x1 + $x2) / 2.0}]
+    set cy [expr {($y1 + $y2) / 2.0}]
+    set rx [expr {($x2 - $x1) / 2.0}]
+    set ry [expr {($y2 - $y1) / 2.0}]
+    if {$rx < 1} { set rx 1 }
+    if {$ry < 1} { set ry 1 }
+
+    if {![save_full_base_undo]} { return }
+
+    set cfgdir [config_dir]
+    file mkdir $cfgdir
+    set src [file join $cfgdir bt-spot-src.png]
+    set blurred [file join $cfgdir bt-spot-blur.png]
+    set sigma $::spotlight_sigma
+    if {![string is double -strict $sigma] || $sigma < 1} { set sigma 8 }
+
+    if {[photo_to_png $base $src] &&
+        ![catch {exec -ignorestderr magick $src -blur 0x$sigma $blurred} err] &&
+        [file exists $blurred] &&
+        [load_png_into_photo $base $blurred]} {
+
+        set top [lindex $::undo_stack end]
+        set full [lindex $top 3]
+        # restore original pixels inside ellipse only
+        for {set y $y1} {$y < $y2} {incr y} {
+            for {set x $x1} {$x < $x2} {incr x} {
+                set nx [expr {($x - $cx) / $rx}]
+                set ny [expr {($y - $cy) / $ry}]
+                if {($nx*$nx + $ny*$ny) <= 1.0} {
+                    set rgb [$full get $x $y]
+                    lassign $rgb r g b
+                    set color [format "#%02x%02x%02x" $r $g $b]
+                    $base put $color -to $x $y
+                }
+            }
+            if {(($y - $y1) % 32) == 0} { update idletasks }
+        }
+        set_status "Spotlight oval applied."
+        bt_log "spotlight oval Gaussian sigma=$sigma"
+    } else {
+        bt_log "spotlight oval: magick failed ($err)"
+        undo_last
+        set_status "Spotlight oval failed (need ImageMagick)."
+    }
+    catch {file delete -force $src $blurred}
+}
+proc get_base_photo {} {
+    set id [lindex [.c find withtag baseimage] 0]
+    if {$id eq ""} {
+        return ""
+    }
+    return [.c itemcget $id -image]
+}
+
+# Block-pixelate a rectangle on the base photo (privacy-style blur)
+proc apply_blur_rect {xa ya xb yb} {
+    set base [get_base_photo]
+    if {$base eq ""} {
+        set_status "No image to blur."
+        bt_log "blur: no baseimage"
+        return
+    }
+
+    set x1 [expr {int(min($xa, $xb))}]
+    set y1 [expr {int(min($ya, $yb))}]
+    set x2 [expr {int(max($xa, $xb))}]
+    set y2 [expr {int(max($ya, $yb))}]
+
+    if {$x2 <= $x1 || $y2 <= $y1} {
+        return
+    }
+
+    # clip to image
+    if {$x1 < 0} { set x1 0 }
+    if {$y1 < 0} { set y1 0 }
+    if {$x2 > $::img_width}  { set x2 $::img_width }
+    if {$y2 > $::img_height} { set y2 $::img_height }
+    if {$x2 <= $x1 || $y2 <= $y1} {
+        return
+    }
+
+    set block $::blur_block
+    if {![string is integer -strict $block] || $block < 2} {
+        set block 8
+    }
+    if {$block > 64} {
+        set block 64
+    }
+
+    # Save patch for undo
+    set patch [image create photo]
+    $patch copy $base -from $x1 $y1 $x2 $y2
+    lappend ::undo_stack [list blur_patch $x1 $y1 $patch]
+
+    set bw [expr {$x2 - $x1}]
+    set bh [expr {$y2 - $y1}]
+    bt_log "blur rect ${bw}x${bh} at +${x1}+${y1} block=$block"
+
+    for {set y $y1} {$y < $y2} {incr y $block} {
+        set yb [expr {min($y + $block, $y2)}]
+        for {set x $x1} {$x < $x2} {incr x $block} {
+            set xb [expr {min($x + $block, $x2)}]
+            set cx [expr {($x + $xb) / 2}]
+            set cy [expr {($y + $yb) / 2}]
+            if {[catch {set rgb [$base get $cx $cy]}]} {
+                continue
+            }
+            lassign $rgb r g b
+            set color [format "#%02x%02x%02x" $r $g $b]
+            $base put $color -to $x $y $xb $yb
+        }
+        # keep UI alive on large regions
+        if {(($y - $y1) % ($block * 8)) == 0} {
+            update idletasks
+        }
+    }
+    set_status "Blur applied."
+}
+proc apply_blur_oval {xa ya xb yb} {
+    set base [get_base_photo]
+    if {$base eq ""} {
+        set_status "No image to blur."
+        return
+    }
+
+    set x1 [expr {int(min($xa, $xb))}]
+    set y1 [expr {int(min($ya, $yb))}]
+    set x2 [expr {int(max($xa, $xb))}]
+    set y2 [expr {int(max($ya, $yb))}]
+
+    if {$x1 < 0} { set x1 0 }
+    if {$y1 < 0} { set y1 0 }
+    if {$x2 > $::img_width}  { set x2 $::img_width }
+    if {$y2 > $::img_height} { set y2 $::img_height }
+    if {$x2 <= $x1 || $y2 <= $y1} {
+        return
+    }
+
+    set block $::blur_block
+    if {![string is integer -strict $block] || $block < 2} { set block 8 }
+    if {$block > 64} { set block 64 }
+
+    set cx [expr {($x1 + $x2) / 2.0}]
+    set cy [expr {($y1 + $y2) / 2.0}]
+    set rx [expr {($x2 - $x1) / 2.0}]
+    set ry [expr {($y2 - $y1) / 2.0}]
+    if {$rx < 1} { set rx 1 }
+    if {$ry < 1} { set ry 1 }
+
+    set patch [image create photo]
+    $patch copy $base -from $x1 $y1 $x2 $y2
+    lappend ::undo_stack [list blur_patch $x1 $y1 $patch]
+
+    bt_log "blur oval bbox ${x1},${y1}–${x2},${y2} block=$block"
+
+    for {set y $y1} {$y < $y2} {incr y $block} {
+        set yb [expr {min($y + $block, $y2)}]
+        for {set x $x1} {$x < $x2} {incr x $block} {
+            set xb [expr {min($x + $block, $x2)}]
+            set mx [expr {($x + $xb) / 2.0}]
+            set my [expr {($y + $yb) / 2.0}]
+            set nx [expr {($mx - $cx) / $rx}]
+            set ny [expr {($my - $cy) / $ry}]
+            if {($nx*$nx + $ny*$ny) > 1.0} {
+                continue
+            }
+            set ix [expr {int($mx)}]
+            set iy [expr {int($my)}]
+            if {[catch {set rgb [$base get $ix $iy]}]} continue
+            lassign $rgb r g b
+            set color [format "#%02x%02x%02x" $r $g $b]
+            $base put $color -to $x $y $xb $yb
+        }
+        if {(($y - $y1) % ($block * 8)) == 0} {
+            update idletasks
+        }
+    }
+    set_status "Blur oval applied."
+}
 # capture_delay_wait, parse_geom
 # (capture_fullscreen / capture_region stay nearby or under "Capture")
 proc bt_log {msg} {
@@ -427,6 +736,13 @@ proc config_set_key {key val} {
                 set ::thickness $val
             } else { puts "config: bad thickness: $val" }
         }
+        blur_block {
+            if {[string is integer -strict $val] && $val >= 4 && $val <= 64} {
+                set ::blur_block $val
+            } else {
+                puts "config: bad blur_block: $val"
+            }
+        }
         highlight_color {
             if {$val ne ""} { set ::highlight_color $val }
         }
@@ -489,6 +805,7 @@ proc load_user_config {} {
     set ::export_dir [config_dir]
     set ::open_with_list {feh gimp}
     set ::last_export_path ""
+    set ::blur_block 12
 
     ensure_user_config
     set conf [config_path]
@@ -938,9 +1255,13 @@ proc create_ui {} {
         rect   {Outline rect}
         frect  {Filled rect}
         hrect  {Highlight rect}
+        brect  {Blur rect}
+        srect  {Spotlight rect}
         oval   {Outline oval}
         foval  {Filled oval}
         hoval  {Highlight oval}
+        boval  {Blur oval}
+        soval  {Spotlight oval}
         text   Text
 		marker {number}
     } {
@@ -957,6 +1278,9 @@ proc create_ui {} {
     ttk::label  .style.tl -text "Line width:"
     ttk::spinbox .style.thickness -from 1 -to 20 \
         -textvariable ::thickness -width 4
+    ttk::label  .style.bl -text "Blur block:"
+    ttk::spinbox .style.blur -from 4 -to 48 -increment 2 \
+        -textvariable ::blur_block -width 4
     ttk::label  .style.tsl -text "Text size:"
     ttk::spinbox .style.textsize -from 8 -to 72 \
         -textvariable ::text_size -width 4
@@ -971,6 +1295,7 @@ proc create_ui {} {
     pack .style.tel .style.textentry .style.textplace -side left -padx 3
 
     pack .style.cl .style.color .style.tl .style.thickness \
+         .style.bl .style.blur \
          .style.tsl .style.textsize .style.tfl .style.textfont \
          -side left -padx 3
     ttk::label .style.ml -text "Next #:"
@@ -1009,7 +1334,6 @@ proc create_ui {} {
     refresh_checker
     bind .c <Configure> { refresh_checker }
     update_export_state
-
     # Bindings
     bind .c <ButtonPress-1>   { start_draw %x %y }
     bind .c <B1-Motion>       { motion_draw %x %y %s }
@@ -1381,7 +1705,7 @@ proc motion_draw {x y {state 0}} {
     set shift [expr {($state & 0x0001) != 0}]
     if {$shift} {
         switch -- $::tool {
-            rect - frect - hrect - oval - foval - hoval {
+            rect - frect - hrect - brect - oval - foval - hoval - boval {
                 lassign [constrain_point $::start_x $::start_y $cx $cy square] cx cy
             }
             arrow {
@@ -1434,6 +1758,17 @@ proc motion_draw {x y {state 0}} {
                 -fillopacity $::highlight_opacity \
                 -stroke "" -tags temp]
         }
+        brect {
+            set ::temp_item [.c create prect \
+                $::start_x $::start_y $cx $cy \
+                -stroke #88ccff -strokewidth 1 \
+                -fill "" -tags temp]
+        }
+        srect {
+            set ::temp_item [.c create prect \
+                $::start_x $::start_y $cx $cy \
+                -stroke #ffcc66 -strokewidth 1 -fill "" -tags temp]
+        }
         oval {
             set ::temp_item [.c create path [ellipse_path $::start_x $::start_y $cx $cy] \
                 {*}[stroke_opts] -fill "" -tags temp]
@@ -1448,6 +1783,16 @@ proc motion_draw {x y {state 0}} {
                 -fillopacity $::highlight_opacity \
                 -stroke "" -tags temp]
         }
+        boval {
+            set ::temp_item [.c create path \
+                [ellipse_path $::start_x $::start_y $cx $cy] \
+                -stroke #88ccff -strokewidth 1 -fill "" -tags temp]
+        }
+        soval {
+            set ::temp_item [.c create path \
+                [ellipse_path $::start_x $::start_y $cx $cy] \
+                -stroke #ffcc66 -strokewidth 1 -fill "" -tags temp]
+        }
         default {}
     }
 }
@@ -1455,6 +1800,24 @@ proc motion_draw {x y {state 0}} {
 proc end_draw {x y {state 0}} {
     if {!$::drawing} return
     set ::drawing 0
+
+    if {$::tool in {brect boval srect soval}} {
+        set cx [canvas_x $x]
+        set cy [canvas_y $y]
+        set shift [expr {($state & 0x0001) != 0}]
+        if {$shift} {
+            lassign [constrain_point $::start_x $::start_y $cx $cy square] cx cy
+        }
+        .c delete temp
+        set ::temp_item ""
+        switch -- $::tool {
+            brect { apply_blur_rect $::start_x $::start_y $cx $cy }
+            boval { apply_blur_oval $::start_x $::start_y $cx $cy }
+            srect { apply_spotlight_rect $::start_x $::start_y $cx $cy }
+            soval { apply_spotlight_oval $::start_x $::start_y $cx $cy }
+        }
+        return
+    }
 
     # Promote every temporary item to a permanent annotation
     set ids [.c find withtag temp]
@@ -1555,8 +1918,20 @@ proc undo_last {} {
     if {[llength $::undo_stack] == 0} return
     set top [lindex $::undo_stack end]
     set ::undo_stack [lrange $::undo_stack 0 end-1]
+
+    if {[llength $top] >= 1 && [lindex $top 0] eq "blur_patch"} {
+        lassign $top _ x1 y1 patch
+        set base [get_base_photo]
+        if {$base ne "" && $patch ne ""} {
+            $base copy $patch -to $x1 $y1
+        }
+        catch {image delete $patch}
+        set_status "Undo blur."
+        bt_log "undo blur_patch at $x1,$y1"
+        return
+    }
+
     if {[llength $top] == 1 || [string is integer -strict $top]} {
-        # one id (integer) or single-element list
         foreach id $top {
             catch {.c delete $id}
         }
@@ -1713,7 +2088,6 @@ proc export_png_fallback {filename} {
     image delete $out
 }
 
-#---
 proc export_png {{filename ""}} {
     puts "=== export_png called ==="
 
@@ -1854,7 +2228,6 @@ proc export_png {{filename ""}} {
     puts "Falling back to pure-Tk export..."
     export_png_fallback $filename
 }
-#---
 proc have_capture {} {
     if {![winfo exists .c]} {
         return 0

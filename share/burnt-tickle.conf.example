@@ -43,3 +43,6 @@
  
 # Seconds to wait before capture (0 = none). Useful to open menus first.
 # capture_delay = 3
+
+# Pixel size for Blur rect/oval (larger = stronger privacy). Default 12.
+# blur_block = 12
