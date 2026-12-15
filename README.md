@@ -25,6 +25,8 @@ unintentionally missing part.~~
 - Colored numeric labels which auto advance, can be reset or set at specific values.
 - Checkerboard background for capture space and visible when expanded beyond small captures.
 - Open-with chooser to send saved image direct to feh or gimp or something else.
+- \-\-testing, \-\-quiet, and \-\-help options
+- blur functions: selective region pixelate blur, spotlight area blur around a clear oval or rectangle
 
 ## Requirements
 
