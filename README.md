@@ -26,7 +26,7 @@ unintentionally missing part.~~
 - Checkerboard background for capture space and visible when expanded beyond small captures.
 - Open-with chooser to send saved image direct to feh or gimp or something else.
 - \-\-testing, \-\-quiet, and \-\-help options
-- blur functions: selective region pixelate blur, spotlight area blur around a clear oval or rectangle
+- blur functions: selective region pixelate blur, spotlight area Gaussian blur around a clear oval or rectangle
 
 ## Requirements
 
