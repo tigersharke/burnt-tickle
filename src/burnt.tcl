@@ -91,9 +91,105 @@ set ::bt(test_full_methods) {
 # ------------------------------------------------------------
 # Utility
 # ------------------------------------------------------------
+# --- logging / argv / testing ---
+# bt_log, parse_argv, test_* here
+
+# --- open with ---
+# rebuild_open_with_menu, update_open_with_state, mark_export_done, open_with_file
+
+# --- checkerboard ---
+# make_checker_tile, refresh_checker
+
+# --- config paths & files ---
+# load_extra_fonts, example_conf_path, ensure_user_config, config_*, load_user_config
+
+# --- capture helpers ---
+# capture_delay_wait, parse_geom
+# (capture_fullscreen / capture_region stay nearby or under "Capture")
 proc bt_log {msg} {
     if {[info exists ::bt(quiet)] && $::bt(quiet)} return
     puts $msg
+}
+proc parse_argv {} {
+    set ::bt(quiet) 0
+    set ::bt(testing) 0
+    set args $::argv
+    set rest {}
+    foreach a $args {
+        switch -exact -- $a {
+            -q - --quiet {
+                set ::bt(quiet) 1
+            }
+            --testing {
+                set ::bt(testing) 1
+            }
+            -h - --help {
+                puts "Usage: burnt-tickle \[options\]"
+                puts "  -q, --quiet    less terminal diagnostics"
+                puts "  --testing      cycle capture backends one per click"
+                exit 0
+            }
+            default {
+                lappend rest $a
+            }
+        }
+    }
+    set ::argv $rest
+    if {$::bt(testing)} {
+        bt_log "TEST mode on: each capture uses the next backend in the list."
+    }
+}
+
+proc test_region_method {} {
+    if {!$::bt(testing)} {
+        return ""
+    }
+    if {[info exists ::bt(test_region_done)] && $::bt(test_region_done)} {
+        return ""
+    }
+    return [lindex $::bt(test_region_methods) $::bt(test_index_region)]
+}
+
+proc test_advance_region {} {
+    if {!$::bt(testing)} return
+    if {[info exists ::bt(test_region_done)] && $::bt(test_region_done)} {
+        return
+    }
+    incr ::bt(test_index_region)
+    if {$::bt(test_index_region) >= [llength $::bt(test_region_methods)]} {
+        bt_log "TEST: all region backends tried (end of test list)."
+        bt_log "TEST: region cycle complete — further region captures use normal behavior until restart."
+        bt_log ""
+        bt_log ""
+        set ::bt(test_region_done) 1
+        set ::bt(test_index_region) 0
+    }
+}
+
+proc test_full_method {} {
+    if {!$::bt(testing)} {
+        return ""
+    }
+    if {[info exists ::bt(test_full_done)] && $::bt(test_full_done)} {
+        return ""
+    }
+    return [lindex $::bt(test_full_methods) $::bt(test_index_full)]
+}
+
+proc test_advance_full {} {
+    if {!$::bt(testing)} return
+    if {[info exists ::bt(test_full_done)] && $::bt(test_full_done)} {
+        return
+    }
+    incr ::bt(test_index_full)
+    if {$::bt(test_index_full) >= [llength $::bt(test_full_methods)]} {
+        bt_log "TEST: all fullscreen backends tried (end of test list)."
+        bt_log "TEST: fullscreen cycle complete — further fullscreen captures use normal behavior until restart."
+        bt_log ""
+        bt_log ""
+        set ::bt(test_full_done) 1
+        set ::bt(test_index_full) 0
+    }
 }
 proc rebuild_open_with_menu {} {
     if {![winfo exists .toolbar.open.m]} return
@@ -262,7 +358,7 @@ proc capture_delay_wait {} {
     }
     for {set i $d} {$i > 0} {incr i -1} {
         set_status "Capture in $i…"
-        puts "Capture in $i…"
+        bt_log "Capture in $i…"
         after 1000 {set ::_bt_delay_tick 1}
         vwait ::_bt_delay_tick
     }
@@ -484,6 +580,7 @@ proc capture_fullscreen {} {
 
     set force [test_full_method]
     if {$force ne ""} {
+		bt_log ""
         bt_log "TEST: fullscreen backend -> $force"
     }
 
@@ -530,8 +627,6 @@ proc capture_fullscreen {} {
     raise .
     update
 
-    test_advance_full
-
     if {!$ok || ![file exists $tmp]} {
         set msg "Could not capture the screen."
         bt_log $msg
@@ -546,6 +641,7 @@ proc capture_fullscreen {} {
     }
 
     bt_log "Captured via $how ($tmp)"
+    test_advance_full
     load_image_file $tmp
 }
 # Parse "X Y W H" or "WxH+X+Y" into a list: x y w h
@@ -580,6 +676,7 @@ proc capture_region {} {
 
     set force [test_region_method]
     if {$force ne ""} {
+        bt_log ""
         bt_log "TEST: region backend -> $force"
     }
 
@@ -736,8 +833,6 @@ proc capture_region {} {
     raise .
     update
 
-    test_advance_region
-
     if {!$ok || ![file exists $tmp]} {
         set msg "Region capture cancelled or failed."
         bt_log $msg
@@ -752,6 +847,7 @@ proc capture_region {} {
     }
 
     bt_log "Region via $how ($tmp)"
+    test_advance_region
     load_image_file $tmp
 }
 
