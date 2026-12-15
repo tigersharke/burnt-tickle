@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.1.9"
+set ::app(version)     "0.2.0"
 
 set ::tool             "arrow"
 set ::color           "#ff3333"
@@ -279,6 +279,29 @@ proc apply_spotlight_oval {xa ya xb yb} {
         set_status "Spotlight oval failed (need ImageMagick)."
     }
     catch {file delete -force $src $blurred}
+}
+proc load_png_into_photo {photo path} {
+    if {$photo eq "" || $path eq "" || ![file exists $path]} {
+        return 0
+    }
+    set img [load_photo_any $path]
+    if {$img eq ""} {
+        bt_log "load_png_into_photo: load_photo_any failed for $path"
+        return 0
+    }
+    set w [$img cget -width]
+    set h [$img cget -height]
+    if {$w < 1 || $h < 1} {
+        catch {image delete $img}
+        return 0
+    }
+    # Resize target if needed, then copy
+    if {[$photo cget -width] != $w || [$photo cget -height] != $h} {
+        $photo configure -width $w -height $h
+    }
+    $photo copy $img -to 0 0
+    catch {image delete $img}
+    return 1
 }
 proc get_base_photo {} {
     set id [lindex [.c find withtag baseimage] 0]
