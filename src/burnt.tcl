@@ -70,6 +70,23 @@ set ::capture_delay 0
 
 set ::bt(quiet) 0
 set ::bt(testing) 0
+set ::bt(test_index_region) 0
+set ::bt(test_index_full) 0
+
+# Region backends exercised under --testing (in order)
+set ::bt(test_region_methods) {
+    slop+scrot-a
+    slop+import
+    slop+magick
+    scrot-s
+    import
+}
+
+# Fullscreen backends under --testing
+set ::bt(test_full_methods) {
+    scrot
+    import-root
+}
 
 # ------------------------------------------------------------
 # Utility
@@ -458,14 +475,18 @@ proc capture_fullscreen {} {
 
     set sw [winfo screenwidth .]
     set sh [winfo screenheight .]
-    puts "Target fullscreen: ${sw}x${sh}"
+    bt_log "Target fullscreen: ${sw}x${sh}"
 
     set cfgdir [config_dir]
     file mkdir $cfgdir
     set tmp [file join $cfgdir burnt-tickle-capture.png]
     catch {file delete -force $tmp}
 
-    # Delay before grab (menus / focus); same helper as region-after-select
+    set force [test_full_method]
+    if {$force ne ""} {
+        bt_log "TEST: fullscreen backend -> $force"
+    }
+
     capture_delay_wait
 
     set oldgeom [wm geometry .]
@@ -477,37 +498,31 @@ proc capture_fullscreen {} {
     set ok 0
     set how ""
 
-    set useScrot 1
-    if {[info exists ::bt(no_scrot)] && $::bt(no_scrot)} {
-        set useScrot 0
+    set tryScrot 1
+    set tryImport 1
+    if {$force eq "scrot"} {
+        set tryImport 0
+    } elseif {$force eq "import-root"} {
+        set tryScrot 0
     }
 
-    if {$useScrot} {
+    if {$tryScrot} {
         if {![catch {exec -ignorestderr scrot -o $tmp} err1] &&
             [file exists $tmp] && [file size $tmp] >= 32} {
             set ok 1
             set how "scrot"
         } else {
-            puts "scrot failed: $err1"
+            bt_log "scrot failed: $err1"
         }
-    } else {
-        puts "scrot skipped (--without-scrot)"
     }
 
-    if {!$ok} {
-        set useImport 1
-        if {[info exists ::bt(no_imagemagick)] && $::bt(no_imagemagick)} {
-            set useImport 0
-            puts "import/magick skipped (--without-imagemagick)"
-        }
-        if {$useImport} {
-            if {![catch {exec -ignorestderr import -window root $tmp} err2] &&
-                [file exists $tmp] && [file size $tmp] >= 32} {
-                set ok 1
-                set how "import root"
-            } else {
-                puts "import root failed: $err2"
-            }
+    if {!$ok && $tryImport} {
+        if {![catch {exec -ignorestderr import -window root $tmp} err2] &&
+            [file exists $tmp] && [file size $tmp] >= 32} {
+            set ok 1
+            set how "import root"
+        } else {
+            bt_log "import root failed: $err2"
         }
     }
 
@@ -515,20 +530,22 @@ proc capture_fullscreen {} {
     raise .
     update
 
+    test_advance_full
+
     if {!$ok || ![file exists $tmp]} {
         set msg "Could not capture the screen."
-        puts $msg
+        bt_log $msg
         tk_messageBox -icon error -title "Capture failed" -message $msg
         return
     }
     if {[file size $tmp] < 32} {
         set msg "Capture file is empty."
-        puts $msg
+        bt_log $msg
         tk_messageBox -icon error -title "Capture failed" -message $msg
         return
     }
 
-    puts "Captured via $how ($tmp)"
+    bt_log "Captured via $how ($tmp)"
     load_image_file $tmp
 }
 # Parse "X Y W H" or "WxH+X+Y" into a list: x y w h
@@ -547,18 +564,24 @@ proc parse_geom {s} {
     }
     return {}
 }
+#---
 proc capture_region {} {
     update idletasks
 
     set cfgdir [config_dir]
     if {[catch {file mkdir $cfgdir} errMk]} {
         set msg "Cannot create config dir:\n$cfgdir\n$errMk"
-        puts $msg
+        bt_log $msg
         tk_messageBox -icon error -title "Capture failed" -message $msg
         return
     }
     set tmp [file join $cfgdir burnt-tickle-region.png]
     catch {file delete -force $tmp}
+
+    set force [test_region_method]
+    if {$force ne ""} {
+        bt_log "TEST: region backend -> $force"
+    }
 
     set oldgeom [wm geometry .]
     wm geometry . +5000+0
@@ -568,105 +591,144 @@ proc capture_region {} {
 
     set ok 0
     set how ""
-    set x 0; set y 0; set w 0; set h 0
+    set x 0
+    set y 0
+    set w 0
+    set h 0
     set haveGeom 0
 
-    # --- 1) Geometry: slop, then xrectsel ---
-    set raw ""
-    set how ""
+    set wantSlop 1
+    set wantScrotA 1
+    set wantImport 1
+    set wantMagick 1
+    set wantScrotS 1
+    set wantImportSel 1
 
-    if {[catch {exec -ignorestderr slop -f "%x %y %w %h"} out]} {
-        puts "slop failed: $out"
-    } else {
-        set raw [string trim $out]
-        set how "slop"
-        puts "slop ok: '$raw'"
-    }
-
-    if {$raw eq ""} {
-        if {[catch {exec -ignorestderr xrectsel -f "%x %y %w %h"} out]} {
-            puts "xrectsel failed: $out"
-        } else {
-            set raw [string trim $out]
-            set how "xrectsel"
-            puts "xrectsel ok: '$raw'"
+    switch -exact -- $force {
+        slop+scrot-a {
+            set wantImport 0
+            set wantMagick 0
+            set wantScrotS 0
+            set wantImportSel 0
+        }
+        slop+import {
+            set wantScrotA 0
+            set wantMagick 0
+            set wantScrotS 0
+            set wantImportSel 0
+        }
+        slop+magick {
+            set wantScrotA 0
+            set wantImport 0
+            set wantScrotS 0
+            set wantImportSel 0
+        }
+        scrot-s {
+            set wantSlop 0
+            set wantScrotA 0
+            set wantImport 0
+            set wantMagick 0
+            set wantImportSel 0
+        }
+        import {
+            set wantSlop 0
+            set wantScrotA 0
+            set wantImport 0
+            set wantMagick 0
+            set wantScrotS 0
+        }
+        "" {
+            # normal: try everything in order
+        }
+        default {
+            bt_log "TEST: unknown region method $force"
         }
     }
 
-    if {$raw eq ""} {
-        puts "No geometry tool succeeded; will use scrot -s"
-    }
-    if {![catch {exec slop -f "%x %y %w %h"} out]} {
-        set raw [string trim $out]
-        set how "slop"
-    } elseif {![catch {exec xrectsel -f "%x %y %w %h"} out]} {
-        set raw [string trim $out]
-        set how "xrectsel"
-    } elseif {![catch {exec xrectsel} out]} {
-        # default format is often "%x %y %w %h"
-        set raw [string trim $out]
-        set how "xrectsel"
-    }
-
-    if {$raw ne ""} {
-        set g [parse_geom $raw]
-        if {[llength $g] == 4} {
-            lassign $g x y w h
-            if {$w > 0 && $h > 0} {
-                set haveGeom 1
-                puts "Region geometry via $how: ${w}x${h}+${x}+${y}"
+    # --- geometry via slop / xrectsel ---
+    if {$wantSlop} {
+        set raw ""
+        if {![catch {exec -ignorestderr slop -f "%x %y %w %h"} out]} {
+            set raw [string trim $out]
+            set how "slop"
+            bt_log "slop ok: '$raw'"
+        } else {
+            bt_log "slop failed: $out"
+            if {![catch {exec -ignorestderr xrectsel -f "%x %y %w %h"} out2]} {
+                set raw [string trim $out2]
+                set how "xrectsel"
+                bt_log "xrectsel ok: '$raw'"
+            } else {
+                bt_log "xrectsel failed: $out2"
             }
         }
-    }
-
-    # --- 2) Delay after selection (not before) ---
-    if {$haveGeom} {
-        capture_delay_wait
-    }
-
-    # --- 3) Grab: scrot -a, then import/magick, else interactive scrot -s ---
-    if {$haveGeom} {
-        if {![catch {
-            exec scrot -a ${x},${y},${w},${h} -o $tmp
-        } errA] && [file exists $tmp] && [file size $tmp] >= 32} {
-            set ok 1
-            set how "$how+scrot -a"
-        } else {
-            puts "scrot -a failed: $errA"
-            if {![catch {
-                exec import -window root -crop ${w}x${h}+${x}+${y} $tmp
-            } errI] && [file exists $tmp] && [file size $tmp] >= 32} {
-                set ok 1
-                set how "$how+import"
-            } else {
-                puts "import crop failed: $errI"
-                if {![catch {
-                    exec magick x:root -crop ${w}x${h}+${x}+${y} +repage $tmp
-                } errM] && [file exists $tmp] && [file size $tmp] >= 32} {
-                    set ok 1
-                    set how "$how+magick"
-                } else {
-                    puts "magick crop failed: $errM"
+        if {$raw ne ""} {
+            set g [parse_geom $raw]
+            if {[llength $g] == 4} {
+                lassign $g x y w h
+                if {$w > 0 && $h > 0} {
+                    set haveGeom 1
+                    bt_log "Region geometry via $how: ${w}x${h}+${x}+${y}"
                 }
             }
         }
     }
 
-    if {!$ok} {
-        puts "Falling back to scrot -s"
-        if {![catch {exec scrot -s -o $tmp} errS] &&
+    if {$haveGeom} {
+        capture_delay_wait
+    }
+
+    if {$haveGeom} {
+        if {$wantScrotA} {
+            if {![catch {
+                exec -ignorestderr scrot -a ${x},${y},${w},${h} -o $tmp
+            } errA] && [file exists $tmp] && [file size $tmp] >= 32} {
+                set ok 1
+                set how "$how+scrot -a"
+            } else {
+                bt_log "scrot -a failed: $errA"
+            }
+        }
+        if {!$ok && $wantImport} {
+            if {![catch {
+                exec -ignorestderr import -window root -crop ${w}x${h}+${x}+${y} $tmp
+            } errI] && [file exists $tmp] && [file size $tmp] >= 32} {
+                set ok 1
+                set how "$how+import"
+            } else {
+                bt_log "import crop failed: $errI"
+            }
+        }
+        if {!$ok && $wantMagick} {
+            if {![catch {
+                exec -ignorestderr magick x:root -crop ${w}x${h}+${x}+${y} +repage $tmp
+            } errM] && [file exists $tmp] && [file size $tmp] >= 32} {
+                set ok 1
+                set how "$how+magick"
+            } else {
+                bt_log "magick crop failed: $errM"
+            }
+        }
+    }
+
+    if {!$ok && $wantScrotS} {
+        bt_log "Falling back to scrot -s"
+        if {![catch {exec -ignorestderr scrot -s -o $tmp} errS] &&
             [file exists $tmp] && [file size $tmp] >= 32} {
             set ok 1
             set how "scrot -s"
         } else {
-            puts "scrot -s failed: $errS"
-            if {![catch {exec import $tmp} err2] &&
-                [file exists $tmp] && [file size $tmp] >= 32} {
-                set ok 1
-                set how "import"
-            } else {
-                puts "import region failed: $err2"
-            }
+            bt_log "scrot -s failed: $errS"
+        }
+    }
+
+    if {!$ok && $wantImportSel} {
+        if {![catch {exec -ignorestderr import $tmp} err2] &&
+            [file exists $tmp] && [file size $tmp] >= 32} {
+            set ok 1
+            set how "import"
+        } else {
+            bt_log "import region failed: $err2"
         }
     }
 
@@ -674,22 +736,26 @@ proc capture_region {} {
     raise .
     update
 
+    test_advance_region
+
     if {!$ok || ![file exists $tmp]} {
         set msg "Region capture cancelled or failed."
-        puts $msg
+        bt_log $msg
         tk_messageBox -icon error -title "Capture failed" -message $msg
         return
     }
     if {[file size $tmp] < 32} {
         set msg "Region file is empty."
-        puts $msg
+        bt_log $msg
         tk_messageBox -icon error -title "Capture failed" -message $msg
         return
     }
 
-    puts "Region via $how ($tmp)"
+    bt_log "Region via $how ($tmp)"
     load_image_file $tmp
 }
+
+#---
 proc clear_text_preview {} {
     .c delete text_preview
 }
@@ -1827,9 +1893,13 @@ proc draw_rect_on_photo {photo coords color width} {
 # ------------------------------------------------------------
 # Start
 # ------------------------------------------------------------
+parse_argv
 load_user_config
 create_ui
 
-puts "Burnt Tickle $::app(version) ready."
-puts "Approximate DPI scale factor: [get_dpi_scale]"
-puts "Draw something, then click “Export PNG” or press Ctrl+S."
+bt_log "Burnt Tickle $::app(version) ready."
+bt_log "Approximate DPI scale factor: [get_dpi_scale]"
+bt_log "Draw something, then click Capture, annotate, Save PNG."
+if {$::bt(testing)} {
+    bt_log "TEST mode: click Capture repeatedly to cycle backends."
+}
