@@ -66,9 +66,15 @@ set ::checker_c2   "#646464"
 set ::last_export_path ""
 set ::open_with_list {feh gimp}
 
+set ::capture_delay 0
+
 # ------------------------------------------------------------
 # Utility
 # ------------------------------------------------------------
+proc bt_log {msg} {
+    if {[info exists ::bt(quiet)] && $::bt(quiet)} return
+    puts $msg
+}
 proc rebuild_open_with_menu {} {
     if {![winfo exists .toolbar.open.m]} return
     .toolbar.open.m delete 0 end
@@ -226,6 +232,23 @@ proc example_conf_path {} {
     return ""
 }
 
+proc capture_delay_wait {} {
+    set d 0
+    if {[info exists ::capture_delay]} {
+        set d $::capture_delay
+    }
+    if {![string is integer -strict $d] || $d <= 0} {
+        return
+    }
+    for {set i $d} {$i > 0} {incr i -1} {
+        set_status "Capture in $i…"
+        puts "Capture in $i…"
+        after 1000 {set ::_bt_delay_tick 1}
+        vwait ::_bt_delay_tick
+    }
+    set_status "Capturing…"
+}
+
 proc ensure_user_config {} {
     set dir [config_dir]
     if {![file isdirectory $dir]} {
@@ -255,7 +278,7 @@ proc config_apply_defaults {} {
         text_font text_size text_fonts
         color thickness highlight_color highlight_opacity
         marker_next marker_radius_pad
-        capture_max_width capture_max_height
+        capture_max_width capture_max_height capture_delay
         export_dir open_with
     }
 }
@@ -314,6 +337,13 @@ proc config_set_key {key val} {
         capture_max_height {
             if {[string is integer -strict $val] && $val >= 0 && $val <= 10000} {
                 set ::capture_max_height $val
+            }
+        }
+        capture_delay {
+            if {[string is integer -strict $val] && $val >= 0 && $val <= 60} {
+                set ::capture_delay $val
+            } else {
+                puts "config: bad capture_delay: $val"
             }
         }
         export_dir {
@@ -432,25 +462,49 @@ proc capture_fullscreen {} {
     set tmp [file join $cfgdir burnt-tickle-capture.png]
     catch {file delete -force $tmp}
 
+    # Delay before grab (menus / focus); same helper as region-after-select
+    capture_delay_wait
+
     set oldgeom [wm geometry .]
     wm geometry . +5000+0
     update
-    after 8 {set ::_bt_cap_ready 1}
+    after 30 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
     set ok 0
     set how ""
 
-    if {[catch {exec scrot -o $tmp} err1] == 0 && [file exists $tmp]} {
-        set ok 1
-        set how "scrot"
-    } else {
-        puts "scrot failed: $err1"
-        if {[catch {exec import -window root $tmp} err2] == 0 && [file exists $tmp]} {
+    set useScrot 1
+    if {[info exists ::bt(no_scrot)] && $::bt(no_scrot)} {
+        set useScrot 0
+    }
+
+    if {$useScrot} {
+        if {![catch {exec -ignorestderr scrot -o $tmp} err1] &&
+            [file exists $tmp] && [file size $tmp] >= 32} {
             set ok 1
-            set how "import root"
+            set how "scrot"
         } else {
-            puts "import root failed: $err2"
+            puts "scrot failed: $err1"
+        }
+    } else {
+        puts "scrot skipped (--without-scrot)"
+    }
+
+    if {!$ok} {
+        set useImport 1
+        if {[info exists ::bt(no_imagemagick)] && $::bt(no_imagemagick)} {
+            set useImport 0
+            puts "import/magick skipped (--without-imagemagick)"
+        }
+        if {$useImport} {
+            if {![catch {exec -ignorestderr import -window root $tmp} err2] &&
+                [file exists $tmp] && [file size $tmp] >= 32} {
+                set ok 1
+                set how "import root"
+            } else {
+                puts "import root failed: $err2"
+            }
         }
     }
 
@@ -464,8 +518,7 @@ proc capture_fullscreen {} {
         tk_messageBox -icon error -title "Capture failed" -message $msg
         return
     }
-
-	if {[file size $tmp] < 32} {
+    if {[file size $tmp] < 32} {
         set msg "Capture file is empty."
         puts $msg
         tk_messageBox -icon error -title "Capture failed" -message $msg
@@ -474,6 +527,22 @@ proc capture_fullscreen {} {
 
     puts "Captured via $how ($tmp)"
     load_image_file $tmp
+}
+# Parse "X Y W H" or "WxH+X+Y" into a list: x y w h
+# Returns empty list on failure
+proc parse_geom {s} {
+    set s [string trim $s]
+    set x 0
+    set y 0
+    set w 0
+    set h 0
+    if {[scan $s "%d %d %d %d" x y w h] == 4} {
+        return [list $x $y $w $h]
+    }
+    if {[scan $s "%dx%d+%d+%d" w h x y] == 4} {
+        return [list $x $y $w $h]
+    }
+    return {}
 }
 proc capture_region {} {
     update idletasks
@@ -491,22 +560,110 @@ proc capture_region {} {
     set oldgeom [wm geometry .]
     wm geometry . +5000+0
     update
-    after 8 {set ::_bt_cap_ready 1}
+    after 30 {set ::_bt_cap_ready 1}
     vwait ::_bt_cap_ready
 
     set ok 0
     set how ""
+    set x 0; set y 0; set w 0; set h 0
+    set haveGeom 0
 
-    if {[catch {exec scrot -s -o $tmp} err1] == 0 && [file exists $tmp]} {
-        set ok 1
-        set how "scrot -s"
+    # --- 1) Geometry: slop, then xrectsel ---
+    set raw ""
+    set how ""
+
+    if {[catch {exec -ignorestderr slop -f "%x %y %w %h"} out]} {
+        puts "slop failed: $out"
     } else {
-        puts "scrot -s failed: $err1"
-        if {[catch {exec import $tmp} err2] == 0 && [file exists $tmp]} {
-            set ok 1
-            set how "import"
+        set raw [string trim $out]
+        set how "slop"
+        puts "slop ok: '$raw'"
+    }
+
+    if {$raw eq ""} {
+        if {[catch {exec -ignorestderr xrectsel -f "%x %y %w %h"} out]} {
+            puts "xrectsel failed: $out"
         } else {
-            puts "import region failed: $err2"
+            set raw [string trim $out]
+            set how "xrectsel"
+            puts "xrectsel ok: '$raw'"
+        }
+    }
+
+    if {$raw eq ""} {
+        puts "No geometry tool succeeded; will use scrot -s"
+    }
+    if {![catch {exec slop -f "%x %y %w %h"} out]} {
+        set raw [string trim $out]
+        set how "slop"
+    } elseif {![catch {exec xrectsel -f "%x %y %w %h"} out]} {
+        set raw [string trim $out]
+        set how "xrectsel"
+    } elseif {![catch {exec xrectsel} out]} {
+        # default format is often "%x %y %w %h"
+        set raw [string trim $out]
+        set how "xrectsel"
+    }
+
+    if {$raw ne ""} {
+        set g [parse_geom $raw]
+        if {[llength $g] == 4} {
+            lassign $g x y w h
+            if {$w > 0 && $h > 0} {
+                set haveGeom 1
+                puts "Region geometry via $how: ${w}x${h}+${x}+${y}"
+            }
+        }
+    }
+
+    # --- 2) Delay after selection (not before) ---
+    if {$haveGeom} {
+        capture_delay_wait
+    }
+
+    # --- 3) Grab: scrot -a, then import/magick, else interactive scrot -s ---
+    if {$haveGeom} {
+        if {![catch {
+            exec scrot -a ${x},${y},${w},${h} -o $tmp
+        } errA] && [file exists $tmp] && [file size $tmp] >= 32} {
+            set ok 1
+            set how "$how+scrot -a"
+        } else {
+            puts "scrot -a failed: $errA"
+            if {![catch {
+                exec import -window root -crop ${w}x${h}+${x}+${y} $tmp
+            } errI] && [file exists $tmp] && [file size $tmp] >= 32} {
+                set ok 1
+                set how "$how+import"
+            } else {
+                puts "import crop failed: $errI"
+                if {![catch {
+                    exec magick x:root -crop ${w}x${h}+${x}+${y} +repage $tmp
+                } errM] && [file exists $tmp] && [file size $tmp] >= 32} {
+                    set ok 1
+                    set how "$how+magick"
+                } else {
+                    puts "magick crop failed: $errM"
+                }
+            }
+        }
+    }
+
+    if {!$ok} {
+        puts "Falling back to scrot -s"
+        if {![catch {exec scrot -s -o $tmp} errS] &&
+            [file exists $tmp] && [file size $tmp] >= 32} {
+            set ok 1
+            set how "scrot -s"
+        } else {
+            puts "scrot -s failed: $errS"
+            if {![catch {exec import $tmp} err2] &&
+                [file exists $tmp] && [file size $tmp] >= 32} {
+                set ok 1
+                set how "import"
+            } else {
+                puts "import region failed: $err2"
+            }
         }
     }
 
@@ -520,7 +677,6 @@ proc capture_region {} {
         tk_messageBox -icon error -title "Capture failed" -message $msg
         return
     }
-
     if {[file size $tmp] < 32} {
         set msg "Region file is empty."
         puts $msg
@@ -586,6 +742,11 @@ proc create_ui {} {
         -command capture_fullscreen
     ttk::button .toolbar.capreg  -text "Capture region" \
         -command capture_region
+    ttk::label .toolbar.dl -text "Delay:"
+    ttk::spinbox .toolbar.delay -from 0 -to 30 -width 3 \
+        -textvariable ::capture_delay
+    pack .toolbar.capfull .toolbar.capreg .toolbar.dl .toolbar.delay \
+        -side left -padx 2
     ttk::button .toolbar.export  -text "Save PNG" \
         -command export_png
 	.toolbar.export state disabled

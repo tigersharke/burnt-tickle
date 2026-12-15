@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Burnt Tickle
+Comment=Screenshot capture and annotation
+Exec=burnt-tickle
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Utility;
+StartupNotify=false

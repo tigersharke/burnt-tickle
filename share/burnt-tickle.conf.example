@@ -36,7 +36,10 @@
 #   ~/.config/burnt-tickle
 #   or ~/.burnt-tickle if that directory exists
 # export_dir = /home/you/Pictures
-#
+ 
 # After Save PNG, use the "Open with" menu (not automatic).
 # Comma-separated commands:
 # open_with = feh, gimp, xdg-open
+ 
+# Seconds to wait before capture (0 = none). Useful to open menus first.
+# capture_delay = 3
