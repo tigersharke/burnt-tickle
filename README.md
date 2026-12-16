@@ -32,7 +32,7 @@ unintentionally missing part.~~
 
 - Tcl/Tk 9.x
 - tkpath is vendored
-- Optional: ImageMagick, scrot, Ghostscript (for higher-quality capture/export)
+- Optional: ImageMagick, scrot, slop ~~Ghostscript (for higher-quality capture/export)~~
 
 ## License
 
