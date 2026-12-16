@@ -1,25 +1,31 @@
 #!/usr/bin/env tclsh
-# configure.tcl - minimal dependency probe for Burnt Tickle
+# configure.tcl — dependency probe for Burnt Tickle (source builds)
+#
+# Does NOT install packages. Only reports what is on PATH / on disk
+# and writes config.tcl for optional use by build scripts.
+#
+# Runtime required for full capture + annotate + export:
+#   Tk, scrot, ImageMagick (magick and/or import)
+# Runtime optional:
+#   slop (preferred region geometry), xrectsel (geometry fallback)
+# Build optional:
+#   Tk source tree (generic/tkInt.h) for vendored tkpath
 
 puts "Configuring Burnt Tickle..."
+puts "  (probe only — nothing will be installed)"
+puts ""
 
-set config {}
-set missing {}
+set root [file dirname [file normalize [info script]]]
+set found {}
+set missing_req {}
+set missing_opt {}
 
-# --- Required ---
-if {[catch {package require Tk} err]} {
-    puts "ERROR: Tk is required but not found."
-    puts $err
-    exit 1
-}
-lappend config "Tk [package require Tk]"
-
-# --- Optional tools ---
 proc find_executable {names} {
-    global env
-    set pathlist [split $env(PATH) ":"]
+    if {![info exists ::env(PATH)]} {
+        return {}
+    }
     foreach name $names {
-        foreach dir $pathlist {
+        foreach dir [split $::env(PATH) :] {
             set full [file join $dir $name]
             if {[file executable $full]} {
                 return $full
@@ -29,32 +35,29 @@ proc find_executable {names} {
     return {}
 }
 
-# ---------------------------------------------------------------------------
-# Tk source tree (private headers for vendored tkpath)
-# Prefer explicit TK_SRC, then in-tree work/, then a few documented neighbors.
-# Never silently assume ports work/ or system packages provide tkInt.h.
-# ---------------------------------------------------------------------------
+# --- Tk (required to run configure meaningfully) ---
+if {[catch {package require Tk} err]} {
+    puts "ERROR: Tk is required but not found."
+    puts $err
+    exit 1
+}
+set tkVer [package require Tk]
+lappend found "Tk $tkVer"
 
+# --- Tk sources (build-time for vendored tkpath) ---
 proc burnt_has_tk_int {dir} {
     return [file exists [file join $dir generic tkInt.h]]
 }
 
 proc burnt_probe_tk_src {root} {
     set candidates {}
-
-    # 1) Explicit environment override
     if {[info exists ::env(TK_SRC)] && $::env(TK_SRC) ne ""} {
         lappend candidates [file normalize $::env(TK_SRC)]
     }
-
-    # 2) In-project locations (preferred for local source builds)
     lappend candidates \
         [file join $root work tk9.1.0] \
         [file join $root work tk9.1.1] \
-        [file join $root work tk]
-
-    # 3) Common neighbor (optional; only reported if present)
-    lappend candidates \
+        [file join $root work tk] \
         [file normalize [file join $root .. tk9.1.0]] \
         [file normalize [file join $root .. tk9.1.1]]
 
@@ -68,128 +71,116 @@ proc burnt_probe_tk_src {root} {
     }
     return ""
 }
-proc burnt_probe_tk_runtime {} {
-    set candidates {
-        /usr/local/lib/tk9.1/tk.tcl
-        /usr/local/lib/tk9.0/tk.tcl
-        /usr/local/lib/tk8.6/tk.tcl
-    }
-    foreach f $candidates {
-        if {![file readable $f]} continue
-        set fh [open $f r]
-        set text [read $fh]
-        close $fh
-        if {[regexp -nocase {package\s+require\s+-exact\s+Tk\s+(\d+\.\d+[.\d]*)} $text -> ver]} {
-            return [list $ver [file dirname $f]]
-        }
-    }
-    return {}
-}
-# --- call during configure ---
-# set root to the burnt-tickle project root (directory containing configure.tcl)
-set root [file dirname [file normalize [info script]]]
 
 set tkSrc [burnt_probe_tk_src $root]
-
 if {$tkSrc ne ""} {
-    puts "Found:"
-    puts "  Tk sources: $tkSrc"
-    puts "    (generic/tkInt.h OK — usable for building vendored tkpath)"
-    set ::burnt(tk_src) $tkSrc
     set ::burnt(has_tk_src) 1
+    set ::burnt(tk_src) $tkSrc
+    lappend found "Tk sources: $tkSrc (tkInt.h OK)"
 } else {
-    puts "Optional components not found:"
-    puts "  - Tk source tree (generic/tkInt.h) — required to build vendored tkpath"
-    puts "    Extract tk9.x.x-src under:"
-    puts "      [file join $root work tk9.1.0]"
-    puts "    or set TK_SRC to that directory and re-run configure."
-    set ::burnt(tk_src) {}
     set ::burnt(has_tk_src) 0
+    set ::burnt(tk_src) {}
+    lappend missing_opt "Tk sources (generic/tkInt.h) — needed to build vendored tkpath"
 }
 
-set tkRuntime [burnt_probe_tk_runtime]
-if {[llength $tkRuntime] == 2} {
-    lassign $tkRuntime tkVer tkConfigDir
-    set ::burnt(tk_ver) $tkVer
-    set ::burnt(tk_config_dir) $tkConfigDir
-} else {
-    # Fall back to whatever package require Tk already gave at the top
-    set tkVer [lindex $config 0]
-    # config entry is like "Tk 9.1.0" — strip the prefix if present
-    regsub {^Tk\s+} $tkVer {} tkVer
-    set tkConfigDir {}
-    set ::burnt(tk_ver) $tkVer
-    set ::burnt(tk_config_dir) $tkConfigDir
-}
-if {$::burnt(has_tk_src)} {
-    lappend config "Tk sources: $::burnt(tk_src)"
-}
-# Tk
-if {$::burnt(tk_config_dir) ne ""} {
-    # Replace the early "Tk 9.1.0" entry with a path-bearing line
-    set config [lreplace $config 0 0 "Tk $::burnt(tk_ver) ($::burnt(tk_config_dir))"]
-} elseif {[llength $config] > 0} {
-    set config [lreplace $config 0 0 "Tk $::burnt(tk_ver)"]
-}
-
-# ImageMagick
-set magick [find_executable {magick convert}]
-if {$magick ne {}} {
-    lappend config "ImageMagick: $magick"
-} else {
-    lappend missing "ImageMagick (magick/convert) - high quality export"
-}
-
-# scrot
+# --- Runtime required ---
 set scrot [find_executable {scrot}]
 if {$scrot ne {}} {
-    lappend config "scrot: $scrot"
+    set ::burnt(has_scrot) 1
+    set ::burnt(scrot) $scrot
+    lappend found "scrot: $scrot"
 } else {
-    lappend missing "scrot - lightweight capture"
+    set ::burnt(has_scrot) 0
+    set ::burnt(scrot) {}
+    lappend missing_req "scrot — primary screen/region capture"
 }
 
-# Ghostscript (for PostScript route)
-set gs [find_executable {gs gsx}]
-if {$gs ne {}} {
-    lappend config "Ghostscript: $gs"
+set magick [find_executable {magick convert}]
+set import [find_executable {import}]
+if {$magick ne {} || $import ne {}} {
+    set ::burnt(has_imagemagick) 1
+    set ::burnt(imagemagick) $magick
+    set ::burnt(import) $import
+    if {$magick ne {}} {
+        lappend found "ImageMagick: $magick"
+    }
+    if {$import ne {}} {
+        lappend found "import: $import"
+    }
 } else {
-    lappend missing "Ghostscript - alternative export path"
+    set ::burnt(has_imagemagick) 0
+    set ::burnt(imagemagick) {}
+    set ::burnt(import) {}
+    lappend missing_req "ImageMagick (magick and/or import) — load, export, spotlight"
 }
+
+# --- Runtime optional ---
+set slop [find_executable {slop}]
+if {$slop ne {}} {
+    set ::burnt(has_slop) 1
+    set ::burnt(slop) $slop
+    lappend found "slop: $slop (preferred region geometry)"
+} else {
+    set ::burnt(has_slop) 0
+    set ::burnt(slop) {}
+    lappend missing_opt "slop — preferred region geometry (scrot -s still works)"
+}
+
+set xrectsel [find_executable {xrectsel}]
+if {$xrectsel ne {}} {
+    set ::burnt(has_xrectsel) 1
+    set ::burnt(xrectsel) $xrectsel
+    lappend found "xrectsel: $xrectsel (geometry fallback)"
+} else {
+    set ::burnt(has_xrectsel) 0
+    set ::burnt(xrectsel) {}
+    lappend missing_opt "xrectsel — optional geometry fallback"
+}
+
+# Ghostscript is intentionally not probed (no PS export path in the app).
 
 # --- Write config.tcl ---
-set fh [open config.tcl w]
-puts $fh "# Generated by configure.tcl - do not edit"
+set fh [open [file join $root config.tcl] w]
+puts $fh "# Generated by configure.tcl — do not edit"
 puts $fh "set ::burnt(config_date) {[clock format [clock seconds]]}"
-
+puts $fh "set ::burnt(tk_ver) [list $tkVer]"
 puts $fh "set ::burnt(has_tk_src) $::burnt(has_tk_src)"
 puts $fh "set ::burnt(tk_src) [list $::burnt(tk_src)]"
-
-puts $fh "set ::burnt(has_imagemagick) [expr {$magick ne {}}]"
-puts $fh "set ::burnt(imagemagick) [list $magick]"
-
-puts $fh "set ::burnt(has_scrot) [expr {$scrot ne {}}]"
-puts $fh "set ::burnt(scrot) [list $scrot]"
-
-puts $fh "set ::burnt(has_gs) [expr {$gs ne {}}]"
-puts $fh "set ::burnt(gs) [list $gs]"
-
-puts $fh "set ::burnt(tk_ver) [list $::burnt(tk_ver)]"
-puts $fh "set ::burnt(tk_config_dir) [list $::burnt(tk_config_dir)]"
-
+puts $fh "set ::burnt(has_scrot) $::burnt(has_scrot)"
+puts $fh "set ::burnt(scrot) [list $::burnt(scrot)]"
+puts $fh "set ::burnt(has_imagemagick) $::burnt(has_imagemagick)"
+puts $fh "set ::burnt(imagemagick) [list $::burnt(imagemagick)]"
+puts $fh "set ::burnt(import) [list $::burnt(import)]"
+puts $fh "set ::burnt(has_slop) $::burnt(has_slop)"
+puts $fh "set ::burnt(slop) [list $::burnt(slop)]"
+puts $fh "set ::burnt(has_xrectsel) $::burnt(has_xrectsel)"
+puts $fh "set ::burnt(xrectsel) [list $::burnt(xrectsel)]"
 close $fh
 
-puts "\nFound:"
-foreach line $config {
+puts "Found:"
+foreach line $found {
     puts "  $line"
 }
 
-if {[llength $missing] > 0} {
-    puts "\nOptional components not found:"
-    foreach line $missing {
+if {[llength $missing_req]} {
+    puts "\nMissing for full function:"
+    foreach line $missing_req {
         puts "  - $line"
     }
 }
 
+if {[llength $missing_opt]} {
+    puts "\nOptional (not found):"
+    foreach line $missing_opt {
+        puts "  - $line"
+    }
+}
+
+puts "\nCombinations that work in practice:"
+puts "  - scrot + ImageMagick (+ Tk/tkpath)     core"
+puts "  - + slop                               better region geometry"
+puts "  - + xrectsel                           extra geometry fallback"
+puts "  - without slop/xrectsel                scrot -s / import still used"
 puts "\nWrote config.tcl"
-puts "You can now run the application (once the main script is ready)."
-exit
+puts "This script never installs packages; FreeBSD deps come from the port Makefile."
+exit 0

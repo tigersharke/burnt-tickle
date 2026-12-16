@@ -40,6 +40,7 @@ foreach so [glob -nocomplain -directory [file join $root vendor tkpath] \
     putfile [file split [file join vendor tkpath [file tail $so]]] \
         [list lib burnt-tickle vendor tkpath [file tail $so]] 0755
 }
+putfile {share applications burnt-tickle.desktop} {share applications burnt-tickle.desktop}
 putfile {vendor tkpath pkgIndex.tcl}            {lib burnt-tickle vendor tkpath pkgIndex.tcl}
 if {[file exists [file join $root vendor tkpath tkpath.tcl]]} {
     putfile {vendor tkpath tkpath.tcl}          {lib burnt-tickle vendor tkpath tkpath.tcl}

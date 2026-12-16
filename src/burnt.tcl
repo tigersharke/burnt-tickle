@@ -91,6 +91,15 @@ set ::bt(test_full_methods) {
 set ::blur_block 12
 set ::spotlight_sigma 8
 
+set ::highlight_color   "#FFFF00"
+set ::highlight_opacity 0.35
+set ::highlight_palette {
+    yellow #FFFF00
+    green  #39FF14
+    pink   #FF69B4
+}
+set ::highlight_name yellow
+
 # ------------------------------------------------------------
 # Utility
 # ------------------------------------------------------------
@@ -1231,6 +1240,17 @@ proc show_text_preview {x y} {
         -font $fnt \
         -tags text_preview
 }
+proc set_highlight_name {name} {
+    set ::highlight_name $name
+    foreach {n col} $::highlight_palette {
+        if {$n eq $name} {
+            set ::highlight_color $col
+            set_status "Highlight: $name"
+            bt_log "highlight color -> $name $col"
+            return
+        }
+    }
+}
 # ------------------------------------------------------------
 # User interface
 # ------------------------------------------------------------
@@ -1301,6 +1321,12 @@ proc create_ui {} {
     ttk::label  .style.tl -text "Line width:"
     ttk::spinbox .style.thickness -from 1 -to 20 \
         -textvariable ::thickness -width 4
+    ttk::label .style.hl -text "Highlight:"
+    ttk::combobox .style.hcolor -width 8 -state readonly \
+        -values {yellow green pink} -textvariable ::highlight_name
+    bind .style.hcolor <<ComboboxSelected>> {
+        set_highlight_name $::highlight_name
+    }
     ttk::label  .style.bl -text "Blur block:"
     ttk::spinbox .style.blur -from 4 -to 48 -increment 2 \
         -textvariable ::blur_block -width 4
@@ -1318,7 +1344,7 @@ proc create_ui {} {
     pack .style.tel .style.textentry .style.textplace -side left -padx 3
 
     pack .style.cl .style.color .style.tl .style.thickness \
-         .style.bl .style.blur \
+		 .style.hl .style.hcolor .style.bl .style.blur \
          .style.tsl .style.textsize .style.tfl .style.textfont \
          -side left -padx 3
     ttk::label .style.ml -text "Next #:"
