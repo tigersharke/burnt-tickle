@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.2.0"
+set ::app(version)     "0.2.1"
 
 set ::tool             "arrow"
 set ::color           "#ff3333"
@@ -73,6 +73,13 @@ set ::bt(testing) 0
 set ::bt(test_index_region) 0
 set ::bt(test_index_full) 0
 
+set ::bt(sample) 0
+
+set ::bt(without_scrot) 0
+set ::bt(without_slop) 0
+set ::bt(without_xrectsel) 0
+set ::bt(without_imagemagick) 0
+
 # Region backends exercised under --testing (in order)
 set ::bt(test_region_methods) {
     slop+scrot-a
@@ -106,6 +113,7 @@ set ::highlight_name yellow
 # --- logging / argv / testing ---
 # bt_log, parse_argv, test_* here
 
+
 # --- open with ---
 # rebuild_open_with_menu, update_open_with_state, mark_export_done, open_with_file
 
@@ -116,6 +124,134 @@ set ::highlight_name yellow
 # load_extra_fonts, example_conf_path, ensure_user_config, config_*, load_user_config
 
 # --- capture helpers ---
+proc sample_path {} {
+    return [file join [config_dir] burnt-tickle-sample.png]
+}
+
+# Build a simple test card as a photo and write PNG via magick if needed,
+# or keep only the photo in memory if write fails.
+proc make_sample_photo {{w 960} {h 540}} {
+    set p [image create photo -width $w -height $h]
+
+    # Background
+    $p put #1a1a2e -to 0 0 $w $h
+
+    # Color bars (top 40%)
+    set bars {
+        #c0c0c0 #ffff00 #00ffff #00ff00
+        #ff00ff #ff0000 #0000ff #000000
+    }
+    set bw [expr {max(1, $w / [llength $bars])}]
+    set bh [expr {$h * 2 / 5}]
+    set x 0
+    foreach c $bars {
+        set x2 [expr {min($w, $x + $bw)}]
+        $p put $c -to $x 0 $x2 $bh
+        set x $x2
+    }
+
+    # Mid gray ramp
+    set y0 $bh
+    set y1 [expr {$bh + $h / 5}]
+    for {set x 0} {$x < $w} {incr x} {
+        set g [expr {int(255.0 * $x / max(1, $w - 1))}]
+        set hex [format "#%02x%02x%02x" $g $g $g]
+        $p put $hex -to $x $y0 [expr {$x + 1}] $y1
+    }
+
+    # Lower panel: alternating blocks for blur/spotlight practice
+    set colors {#e74c3c #3498db #2ecc71 #f1c40f #9b59b6 #ecf0f1}
+    set rows 2
+    set cols 3
+    set panelTop $y1
+    set cellW [expr {max(1, $w / $cols)}]
+    set cellH [expr {max(1, ($h - $panelTop) / $rows)}]
+    set i 0
+    for {set r 0} {$r < $rows} {incr r} {
+        for {set c 0} {$c < $cols} {incr c} {
+            set x0 [expr {$c * $cellW}]
+            set y0 [expr {$panelTop + $r * $cellH}]
+            set x1 [expr {min($w, $x0 + $cellW)}]
+            set y1b [expr {min($h, $y0 + $cellH)}]
+            set col [lindex $colors [expr {$i % [llength $colors]}]]
+            $p put $col -to $x0 $y0 $x1 $y1b
+            incr i
+        }
+    }
+
+    # Corner markers (high contrast)
+    set m 24
+    $p put #ffffff -to 0 0 $m $m
+    $p put #000000 -to [expr {$w - $m}] 0 $w $m
+    $p put #000000 -to 0 [expr {$h - $m}] $m $h
+    $p put #ffffff -to [expr {$w - $m}] [expr {$h - $m}] $w $h
+
+    return $p
+}
+
+proc ensure_sample_file {} {
+    set path [sample_path]
+    if {[file exists $path] && [file size $path] > 100} {
+        return $path
+    }
+    file mkdir [config_dir]
+    set p [make_sample_photo 960 540]
+    # Prefer writing via Tk; if unsupported, try magick from PPM stream
+    if {![catch {$p write $path -format png}]} {
+        image delete $p
+        bt_log "Wrote sample test card: $path"
+        return $path
+    }
+    # Fallback: write PPM then magick → PNG
+    set ppm [file join [config_dir] burnt-tickle-sample.ppm]
+    if {![catch {
+        # Tk may not write ppm either on some builds; use magick solid if needed
+        $p write $ppm -format ppm
+    }]} {
+        if {![catch {exec magick $ppm $path}]} {
+            catch {file delete -force $ppm}
+            image delete $p
+            bt_log "Wrote sample via magick: $path"
+            return $path
+        }
+    }
+    # Last resort: keep photo only; caller can copy onto canvas without file
+    bt_log "Sample file not written; using in-memory photo only"
+    # Stash name for load_sample
+    set ::bt(sample_photo) $p
+    return ""
+}
+
+proc load_sample {} {
+    set path [ensure_sample_file]
+    if {$path ne "" && [file exists $path]} {
+        load_image_file $path
+        set_status "Sample test card loaded (use Capture anytime to replace)"
+        return
+    }
+    if {[info exists ::bt(sample_photo)] && $::bt(sample_photo) ne ""} {
+        # Direct canvas load without going through PNG
+        set img $::bt(sample_photo)
+        set ::bt(sample_photo) ""
+        set w [$img cget -width]
+        set h [$img cget -height]
+        set ::img_width $w
+        set ::img_height $h
+        .c delete baseimage
+        .c create image 0 0 -image $img -anchor nw -tags baseimage
+        .c configure -scrollregion [list 0 0 $w $h]
+        # If load_image_file does more (scale, export state), prefer calling a shared helper
+        if {[llength [info procs update_export_state]]} {
+            update_export_state
+        }
+        set_status "Sample test card loaded (in-memory)"
+        bt_log "Loaded in-memory sample ${w}x${h}"
+        return
+    }
+    set_status "Could not create sample image"
+    bt_log "load_sample failed"
+}
+
 proc save_full_base_undo {} {
     set base [get_base_photo]
     if {$base eq ""} { return 0 }
@@ -454,20 +590,45 @@ proc bt_log {msg} {
 proc parse_argv {} {
     set ::bt(quiet) 0
     set ::bt(testing) 0
-    set args $::argv
+    set ::bt(without_scrot) 0
+    set ::bt(without_slop) 0
+    set ::bt(without_xrectsel) 0
+    set ::bt(without_imagemagick) 0
+
     set rest {}
-    foreach a $args {
+    foreach a $::argv {
         switch -exact -- $a {
             -q - --quiet {
                 set ::bt(quiet) 1
             }
+            --sample {
+                set ::bt(sample) 1
+            }
             --testing {
                 set ::bt(testing) 1
             }
+            --without-scrot {
+                set ::bt(without_scrot) 1
+            }
+            --without-slop {
+                set ::bt(without_slop) 1
+            }
+            --without-xrectsel {
+                set ::bt(without_xrectsel) 1
+            }
+            --without-imagemagick {
+                set ::bt(without_imagemagick) 1
+            }
             -h - --help {
                 puts "Usage: burnt-tickle \[options\]"
-                puts "  -q, --quiet    less terminal diagnostics"
-                puts "  --testing      cycle capture backends one per click"
+                puts "  -q, --quiet              less terminal diagnostics"
+                puts "  --sample                 load built-in test image (no capture)"
+                puts "  --testing                cycle capture backends one per click"
+                puts "  --without-scrot          skip scrot (test fallbacks)"
+                puts "  --without-slop           skip slop"
+                puts "  --without-xrectsel       skip xrectsel"
+                puts "  --without-imagemagick    skip magick/import"
+                puts "  -h, --help               this help"
                 exit 0
             }
             default {
@@ -476,8 +637,63 @@ proc parse_argv {} {
         }
     }
     set ::argv $rest
+
     if {$::bt(testing)} {
         bt_log "TEST mode on: each capture uses the next backend in the list."
+    }
+    foreach {flag name} {
+        without_scrot scrot
+        without_slop slop
+        without_xrectsel xrectsel
+        without_imagemagick imagemagick
+    } {
+        if {$::bt($flag)} {
+            bt_log "WITHOUT: $name (skipped at runtime)"
+        }
+    }
+    if {$::bt(sample)} {
+        bt_log "SAMPLE: will load built-in test card after UI is ready"
+    }
+    if {$::bt(testing)} {
+        set reg {}
+        foreach m $::bt(test_region_methods) {
+            if {$::bt(without_scrot) && [string match *scrot* $m]} {
+                continue
+            }
+            if {$::bt(without_imagemagick) &&
+                ([string match *import* $m] || [string match *magick* $m])} {
+                continue
+            }
+            if {$::bt(without_slop) && [string match slop* $m]} {
+                continue
+            }
+            lappend reg $m
+        }
+        if {[llength $reg] == 0} {
+            # last-ditch list if everything was filtered out
+            if {!$::bt(without_imagemagick)} {
+                set reg {import}
+            } elseif {!$::bt(without_scrot)} {
+                set reg {scrot-s}
+            }
+        }
+        set ::bt(test_region_methods) $reg
+        set ::bt(test_index_region) 0
+        bt_log "TEST region methods: $reg"
+
+        set full {}
+        foreach m $::bt(test_full_methods) {
+            if {$::bt(without_scrot) && $m eq "scrot"} {
+                continue
+            }
+            if {$::bt(without_imagemagick) && $m eq "import-root"} {
+                continue
+            }
+            lappend full $m
+        }
+        set ::bt(test_full_methods) $full
+        set ::bt(test_index_full) 0
+        bt_log "TEST fullscreen methods: $full"
     }
 }
 
@@ -606,17 +822,17 @@ proc refresh_checker {} {
     set tile [make_checker_tile]
     set s $::checker_cell
 
-    # Cover the scrollregion at least; fall back to widget size
-    set w [winfo width .c]
-    set h [winfo height .c]
-    if {$w < 2} { set w 400 }
-    if {$h < 2} { set h 300 }
+    set w 400
+    set h 300
 
-    if {[info exists ::img_width] && $::img_width > $w} {
+    if {[info exists ::img_width] && $::img_width > 0} {
         set w $::img_width
-    }
-    if {[info exists ::img_height] && $::img_height > $h} {
         set h $::img_height
+    } else {
+        set w [winfo width .c]
+        set h [winfo height .c]
+        if {$w < 2} { set w 400 }
+        if {$h < 2} { set h 300 }
     }
 
     # Round up to whole cells so the pattern stays aligned
@@ -951,6 +1167,14 @@ proc capture_fullscreen {} {
     } elseif {$force eq "import-root"} {
         set tryScrot 0
     }
+    if {$::bt(without_scrot)} {
+        set tryScrot 0
+        bt_log "scrot skipped (--without-scrot)"
+    }
+    if {$::bt(without_imagemagick)} {
+        set tryImport 0
+        bt_log "import skipped (--without-imagemagick)"
+    }
 
     if {$tryScrot} {
         if {![catch {exec -ignorestderr scrot -o $tmp} err1] &&
@@ -976,6 +1200,8 @@ proc capture_fullscreen {} {
     raise .
     update
 
+    test_advance_full
+
     if {!$ok || ![file exists $tmp]} {
         set msg "Could not capture the screen."
         bt_log $msg
@@ -990,7 +1216,6 @@ proc capture_fullscreen {} {
     }
 
     bt_log "Captured via $how ($tmp)"
-    test_advance_full
     load_image_file $tmp
 }
 # Parse "X Y W H" or "WxH+X+Y" into a list: x y w h
@@ -1009,7 +1234,6 @@ proc parse_geom {s} {
     }
     return {}
 }
-#---
 proc capture_region {} {
     update idletasks
 
@@ -1090,16 +1314,38 @@ proc capture_region {} {
             bt_log "TEST: unknown region method $force"
         }
     }
+    # Honor --without-* (also narrows --testing attempts)
+    if {$::bt(without_slop)} {
+        # still allow xrectsel unless also without
+        if {$how eq "" || 1} {
+            # disable slop only inside geometry block via flags:
+        }
+    }
+    if {$::bt(without_scrot)} {
+        set wantScrotA 0
+        set wantScrotS 0
+    }
+    if {$::bt(without_imagemagick)} {
+        set wantImport 0
+        set wantMagick 0
+        set wantImportSel 0
+    }
 
     # --- geometry via slop / xrectsel ---
     if {$wantSlop} {
         set raw ""
-        if {![catch {exec -ignorestderr slop -f "%x %y %w %h"} out]} {
-            set raw [string trim $out]
-            set how "slop"
-            bt_log "slop ok: '$raw'"
+        if {!$::bt(without_slop)} {
+       		 if {![catch {exec -ignorestderr slop -f "%x %y %w %h"} out]} {
+           		 set raw [string trim $out]
+           		 set how "slop"
+           		 bt_log "slop ok: '$raw'"
+      		  } else {
+           		 bt_log "slop failed: $out"
+		 	  }
         } else {
-            bt_log "slop failed: $out"
+            bt_log "slop skipped (--without-slop)"
+        }
+        if {$raw eq "" && !$::bt(without_xrectsel)} {
             if {![catch {exec -ignorestderr xrectsel -f "%x %y %w %h"} out2]} {
                 set raw [string trim $out2]
                 set how "xrectsel"
@@ -1107,6 +1353,8 @@ proc capture_region {} {
             } else {
                 bt_log "xrectsel failed: $out2"
             }
+        } elseif {$raw eq "" && $::bt(without_xrectsel)} {
+            bt_log "xrectsel skipped (--without-xrectsel)"
         }
         if {$raw ne ""} {
             set g [parse_geom $raw]
@@ -1182,6 +1430,8 @@ proc capture_region {} {
     raise .
     update
 
+    test_advance_region
+
     if {!$ok || ![file exists $tmp]} {
         set msg "Region capture cancelled or failed."
         bt_log $msg
@@ -1196,11 +1446,9 @@ proc capture_region {} {
     }
 
     bt_log "Region via $how ($tmp)"
-    test_advance_region
     load_image_file $tmp
 }
 
-#---
 proc clear_text_preview {} {
     .c delete text_preview
 }
@@ -1256,7 +1504,7 @@ proc set_highlight_name {name} {
 # ------------------------------------------------------------
 proc create_ui {} {
     wm title . "$::app(name) $::app(version)"
-    wm geometry . 1920x1080
+    wm geometry . 640x480
 
     # Toolbar
     # Row 1: capture + file actions
@@ -1364,7 +1612,8 @@ proc create_ui {} {
     # Canvas + scrollbars
     ttk::frame .cframe
     pack .status -side bottom -fill x
-    pack .cframe -side top -fill both -expand 1
+    # Do not expand: window height should track the image, not grow empty canvas
+    pack .cframe -side top -fill x -expand 0
 
     tkp::canvas .c -background #2a2a2a -highlightthickness 0 \
         -xscrollcommand [list .hx set] \
@@ -1373,12 +1622,13 @@ proc create_ui {} {
     ttk::scrollbar .hx -orient horizontal -command [list .c xview]
     ttk::scrollbar .hy -orient vertical   -command [list .c yview]
 
-    grid .c  -in .cframe -row 0 -column 0 -sticky nsew
+    # nw = do not stretch the canvas widget beyond -width/-height
+    grid .c  -in .cframe -row 0 -column 0 -sticky nw
     grid .hx -in .cframe -row 1 -column 0 -sticky ew
     grid .hy -in .cframe -row 0 -column 1 -sticky ns
 
-    grid rowconfigure    .cframe 0 -weight 1
-    grid columnconfigure .cframe 0 -weight 1
+    grid rowconfigure    .cframe 0 -weight 0
+    grid columnconfigure .cframe 0 -weight 0
 
     refresh_checker
     bind .c <Configure> { refresh_checker }
@@ -1604,57 +1854,77 @@ proc load_image_file {path} {
     update_export_state
 }
 proc fit_window_to_image {} {
+#---
     if {![info exists ::img_width] || $::img_width < 1} return
+    if {![winfo exists .c]} return
+
+    set W $::img_width
+    set H $::img_height
 
     update idletasks
 
-    set tbh 0
+    set chrome 0
     foreach w {.toolbar .tools .style .status} {
         if {[winfo exists $w]} {
-            incr tbh [winfo reqheight $w]
+            incr chrome [winfo reqheight $w]
+            # pady 2 on each pack ≈ 4 vertical padding
+            incr chrome 4
         }
     }
-    if {$tbh < 1} { set tbh 80 }
+    if {$chrome < 40} { set chrome 100 }
 
     set sw [winfo screenwidth .]
     set sh [winfo screenheight .]
     set maxw [expr {$sw - 16}]
     set maxh [expr {$sh - 48}]
 
-    set need_x [expr {$::img_width  > $maxw}]
-    set need_y [expr {$::img_height > ($maxh - $tbh)}]
+    set need_x [expr {$W > $maxw}]
+    set need_y [expr {$H + $chrome > $maxh}]
 
-    if {$need_x} {
-        grid .hx -in .cframe -row 1 -column 0 -sticky ew
-    } else {
-        grid remove .hx
+    if {[winfo exists .hx]} {
+        if {$need_x} {
+            grid .hx -in .cframe -row 1 -column 0 -sticky ew
+        } else {
+            grid remove .hx
+        }
     }
-    if {$need_y} {
-        grid .hy -in .cframe -row 0 -column 1 -sticky ns
-    } else {
-        grid remove .hy
+    if {[winfo exists .hy]} {
+        if {$need_y} {
+            grid .hy -in .cframe -row 0 -column 1 -sticky ns
+        } else {
+            grid remove .hy
+        }
     }
+    update idletasks
 
     set sbw 0
     set sbh 0
-    if {$need_y && [winfo exists .hy]} { set sbw [winfo reqwidth .hy] }
-    if {$need_x && [winfo exists .hx]} { set sbh [winfo reqheight .hx] }
+    if {$need_y && [winfo exists .hy] && [winfo ismapped .hy]} {
+        set sbw [winfo reqwidth .hy]
+    }
+    if {$need_x && [winfo exists .hx] && [winfo ismapped .hx]} {
+        set sbh [winfo reqheight .hx]
+    }
 
-    set cw $::img_width
-    set ch $::img_height
+    set cw $W
+    set ch $H
     if {$cw + $sbw > $maxw} { set cw [expr {$maxw - $sbw}] }
-    if {$ch + $tbh + $sbh > $maxh} { set ch [expr {$maxh - $tbh - $sbh}] }
+    if {$ch + $chrome + $sbh > $maxh} {
+        set ch [expr {$maxh - $chrome - $sbh}]
+    }
+    if {$cw < 32} { set cw 32 }
+    if {$ch < 32} { set ch 32 }
 
     .c configure -width $cw -height $ch -highlightthickness 0 -borderwidth 0
-    .c configure -scrollregion [list 0 0 $::img_width $::img_height]
+    .c configure -scrollregion [list 0 0 $W $H]
     .c xview moveto 0
     .c yview moveto 0
 
-    # No +4 slack: window tracks the image (+ chrome only)
     set gw [expr {$cw + $sbw}]
-    set gh [expr {$ch + $tbh + $sbh}]
+    set gh [expr {$ch + $chrome + $sbh}]
     wm geometry . ${gw}x${gh}
     update idletasks
+#---
 }
 proc load_test_image {} {
     set w $::img_width
@@ -2417,7 +2687,11 @@ create_ui
 
 bt_log "Burnt Tickle $::app(version) ready."
 bt_log "Approximate DPI scale factor: [get_dpi_scale]"
-bt_log "Draw something, then click Capture, annotate, Save PNG."
 if {$::bt(testing)} {
     bt_log "TEST mode: click Capture repeatedly to cycle backends."
+}
+if {$::bt(sample)} {
+    after idle {
+        after 160 load_sample
+    }
 }
