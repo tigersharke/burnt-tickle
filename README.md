@@ -3,6 +3,12 @@
 Lightweight screenshot capture and annotation for X11, in Tcl/Tk (+ vendored tkpath).
 Inspired by classic Flameshot-style workflows without Qt/Wayland requirements.
 
+## Goals
+- Very low dependency footprint (no Qt)
+- Pure X11 focus (no Wayland requirements)
+- Useful annotation tools (arrows, rectangles, text, etc.)
+- Designed with FVWM 3.x in mind, but usable elsewhere
+
 ## Features
 - Fullscreen and region capture (scrot; slop for region geometry when available)
 - Annotations: arrows, rects/ovals, fill, highlight (yellow/green/pink), text, numbered markers
