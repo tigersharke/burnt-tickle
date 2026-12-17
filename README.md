@@ -10,16 +10,31 @@ Inspired by classic Flameshot-style workflows without Qt/Wayland requirements.
 - Designed with FVWM 3.x in mind, but usable elsewhere
 
 ## Features
-- Fullscreen and region capture (scrot; slop for region geometry when available)
-- Annotations: arrows, rects/ovals, fill, highlight (yellow/green/pink), text, numbered markers
-- Privacy blur (pixelate) and spotlight (Gaussian outside a clear rect/oval)
-- PNG export, Open with (e.g. feh, gimp)
+- Fullscreen and region capture
+- Annotations: arrows, rectangles and ovals (outline/filled), highlight
+  (yellow / green / pink), text, numbered markers
+- Privacy blur (pixelate inside a rect or oval)
+- Spotlight (Gaussian blur outside a clear rect or oval)
+- PNG export and Open with (for example feh or gimp)
+- User config, optional extra fonts, capture delay, Shift constraints
 - User config under ~/.burnt-tickle or ~/.config/burnt-tickle
+- Developer triage: `--testing`, `--without-*`, `-q`
 
 ## Requirements
-**Required:** Tcl/Tk 9.x, scrot, ImageMagick (magick/import)  
-**Optional:** slop (region geometry), xrectsel (fallback)  
-**Build:** Tk sources only if building vendored tkpath from this tree  
+**Required (runtime)**
+
+- Tcl/Tk 9.x
+- scrot
+- ImageMagick (`magick` and/or `import`)
+
+**Optional (runtime)**
+
+- slop — preferred region geometry
+- xrectsel — geometry fallback if present on PATH
+
+**Build (vendored tkpath from this tree)**
+
+- Tk source tree with `generic/tkInt.h` (see `configure.tcl` / FreeBSD port)
 
 ## Quick start
 - tclsh9.1 src/burnt.tcl
