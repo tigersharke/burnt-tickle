@@ -16,8 +16,8 @@ Inspired by classic Flameshot-style workflows without Qt/Wayland requirements.
 **Build:** Tk sources only if building vendored tkpath from this tree  
 
 ## Quick start
-tclsh9.1 src/burnt.tcl
-# or installed: burnt-tickle
+- tclsh9.1 src/burnt.tcl
+- or installed: burnt-tickle
 
 ## Capture tips
 - Region: drag a rectangle (slop); double-click a window for that window (incl. frame);
