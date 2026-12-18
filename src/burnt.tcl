@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.2.1"
+set ::app(version)     "0.2.2"
 
 set ::tool             "arrow"
 set ::color           "#ff3333"
@@ -689,9 +689,8 @@ proc bt_tool_version {name} {
             }
         }
         xrectsel {
-            if {![catch {exec -ignorestderr $p -h} out]} {
-                set line [lindex [split $out \n] 0]
-                if {$line ne ""} { return [string trim $line] }
+            # No --version; -h dumps a long usage page — do not run it for the banner.
+            return "gvalkov xrectsel (bundled or PATH)"
             }
             if {![catch {exec -ignorestderr $p --version} out]} {
                 return [string trim [lindex [split $out \n] 0]]
@@ -1585,7 +1584,10 @@ proc capture_region {} {
     }
 
     if {$raw eq "" && $wantXrect && [bt_have xrectsel]} {
-        if {![catch {exec -ignorestderr xrectsel -f "%x %y %w %h"} out2]} {
+        set xrs [bt_tool_path xrectsel]
+        if {$xrs eq ""} {
+            bt_log "geometry: xrectsel path empty"
+        } elseif {![catch {exec -ignorestderr $xrs -f "%x %y %w %h"} out2]} {
             set raw [string trim $out2]
             set how "xrectsel"
             bt_log "geometry: xrectsel -> '$raw'"
@@ -1598,7 +1600,9 @@ proc capture_region {} {
 
     # Normal mode: if neither slop nor xrect forced-only path, still try xrect after slop
     if {$force eq "" && $raw eq "" && [bt_have xrectsel]} {
-        if {![catch {exec -ignorestderr xrectsel -f "%x %y %w %h"} out2]} {
+        set xrs [bt_tool_path xrectsel]
+        if {$xrs ne "" &&
+            ![catch {exec -ignorestderr $xrs -f "%x %y %w %h"} out2]} {
             set raw [string trim $out2]
             set how "xrectsel"
             bt_log "geometry: xrectsel -> '$raw'"
