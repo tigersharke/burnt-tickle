@@ -47,8 +47,10 @@ set ::text_fonts_default {Bangers Chewy Times "DejaVu Sans"}
 set ::highlight_color "#FFFF00"   ;# yellow
 set ::highlight_opacity 0.35
 
-set ::img_width        1920
-set ::img_height       1080
+#set ::img_width        1920
+#set ::img_height       1080
+set ::img_width  0
+set ::img_height 0
 
 set ::pending_text_x {}
 set ::pending_text_y {}
@@ -1047,22 +1049,28 @@ proc refresh_checker {} {
     set tile [make_checker_tile]
     set s $::checker_cell
 
-    set w 400
-    set h 300
+    # Default board size when there is no capture (do NOT use stale 1920x1080)
+    set w 640
+    set h 360
 
-    if {[info exists ::img_width] && $::img_width > 0} {
-        set w $::img_width
-        set h $::img_height
+    if {[llength [.c find withtag baseimage]]} {
+        if {[info exists ::img_width] && $::img_width > 0 &&
+            [info exists ::img_height] && $::img_height > 0} {
+            set w $::img_width
+            set h $::img_height
+        }
     } else {
-        set w [winfo width .c]
-        set h [winfo height .c]
-        if {$w < 2} { set w 400 }
-        if {$h < 2} { set h 300 }
+        set cw [winfo width .c]
+        set ch [winfo height .c]
+        if {$cw >= 32} { set w $cw }
+        if {$ch >= 32} { set h $ch }
     }
 
-    # Round up to whole cells so the pattern stays aligned
+    # Round up to whole cells
     set w [expr {((int($w) + $s - 1) / $s) * $s}]
     set h [expr {((int($h) + $s - 1) / $s) * $s}]
+    if {$w < $s} { set w $s }
+    if {$h < $s} { set h $s }
 
     if {$::checker_bg ne ""} {
         catch {image delete $::checker_bg}
@@ -1080,7 +1088,6 @@ proc refresh_checker {} {
     .c delete checker
     .c create image 0 0 -image $bg -anchor nw -tags checker
     .c lower checker
-    # Keep capture above the board
     if {[llength [.c find withtag baseimage]]} {
         .c raise baseimage checker
     }
@@ -1793,9 +1800,6 @@ proc create_ui {} {
 
     pack .toolbar.capfull .toolbar.capreg -side left -padx 2
     pack .toolbar.undo .toolbar.open .toolbar.export -side right -padx 4
-    update_export_state
-    update_open_with_state
-    rebuild_open_with_menu
 
     rebuild_open_with_menu
 
@@ -1859,37 +1863,40 @@ proc create_ui {} {
     }
     pack .style.ml .style.marker .style.mreset -side left -padx 3
 
-	# Status
+    # Status
     ttk::frame .status
-    pack .status -side bottom -fill x
     ttk::label .status.l -textvariable ::status_text -anchor w
     pack .status.l -side left -padx 6 -pady 2
+    pack .status -side bottom -fill x
 
     # Canvas + scrollbars
     ttk::frame .cframe
-    pack .status -side bottom -fill x
-    # Do not expand: window height should track the image, not grow empty canvas
-    pack .cframe -side top -fill x -expand 0
+    pack .cframe -side top -fill both -expand 1
 
     tkp::canvas .c -background #2a2a2a -highlightthickness 0 \
+        -width 640 -height 360 \
         -xscrollcommand [list .hx set] \
         -yscrollcommand [list .hy set]
 
     ttk::scrollbar .hx -orient horizontal -command [list .c xview]
     ttk::scrollbar .hy -orient vertical   -command [list .c yview]
 
-    # nw = do not stretch the canvas widget beyond -width/-height
-    grid .c  -in .cframe -row 0 -column 0 -sticky nw
+    grid .c  -in .cframe -row 0 -column 0 -sticky nsew
     grid .hx -in .cframe -row 1 -column 0 -sticky ew
     grid .hy -in .cframe -row 0 -column 1 -sticky ns
-
-    grid rowconfigure    .cframe 0 -weight 0
-    grid columnconfigure .cframe 0 -weight 0
+    grid rowconfigure    .cframe 0 -weight 1
+    grid columnconfigure .cframe 0 -weight 1
 
     refresh_checker
     bind .c <Configure> { refresh_checker }
-    update_export_state
+
+    apply_shape_style
     update_capture_sensitive_ui
+
+    # Ensure a usable window (avoid ~200x200 default)
+    wm geometry . 720x520
+    update idletasks
+
     # Bindings
     bind .c <ButtonPress-1>   { start_draw %x %y }
     bind .c <B1-Motion>       { motion_draw %x %y %s }
