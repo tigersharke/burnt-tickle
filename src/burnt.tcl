@@ -27,7 +27,9 @@ if {[file readable [file join $rootDir config.tcl]]} {
 set ::app(name)        "Burnt Tickle"
 set ::app(version)     "0.2.2"
 
-set ::tool             "arrow"
+set ::tool        "arrow"     ;# effective id used by draw code
+set ::shape_kind  "arrow"     ;# arrow | rect | oval | text | marker
+set ::shape_style "outline"   ;# outline | filled | highlight | blur | spotlight
 set ::color           "#ff3333"
 set ::thickness        3
 set ::undo_stack       {}
@@ -118,6 +120,7 @@ set ::highlight_palette {
     pink   #FF69B4
 }
 set ::highlight_name yellow
+
 
 # ------------------------------------------------------------
 # Utility
@@ -1899,8 +1902,9 @@ proc create_ui {} {
 
     bind . <Key-a> { set_tool arrow }
     bind . <Key-r> { set_tool rect }
-    bind . <Key-p> { set_tool pencil }
+    bind . <Key-o> { set_tool oval }
     bind . <Key-t> { set_tool text }
+    bind . <Key-m> { set_tool marker }
     bind . <Control-z> undo_last
     bind . <Control-s> {
     	if {[have_capture]} {
@@ -1920,9 +1924,86 @@ proc create_ui {} {
    		 }
 	}
 }
+proc effective_tool {} {
+    switch -exact -- $::shape_kind {
+        rect {
+            switch -exact -- $::shape_style {
+                outline   { return rect }
+                filled    { return frect }
+                highlight { return hrect }
+                blur      { return brect }
+                spotlight { return srect }
+                default   { return rect }
+            }
+        }
+        oval {
+            switch -exact -- $::shape_style {
+                outline   { return oval }
+                filled    { return foval }
+                highlight { return hoval }
+                blur      { return boval }
+                spotlight { return soval }
+                default   { return oval }
+            }
+        }
+        arrow  { return arrow }
+        text   { return text }
+        marker { return marker }
+        default { return arrow }
+    }
+}
+
+proc apply_shape_style {} {
+    set ::tool [effective_tool]
+    enforce_thickness_limits
+    if {$::tool ne "text"} {
+        clear_text_preview
+    }
+    update_style_controls_state
+    puts "Tool → $::tool  (shape=$::shape_kind style=$::shape_style)"
+}
+
+proc update_style_controls_state {} {
+    # Style menu only for rect/oval
+    set styleState disabled
+    if {[have_capture] && $::shape_kind in {rect oval}} {
+        set styleState normal
+    }
+    if {[winfo exists .tools.style]} {
+        .tools.style state [expr {$styleState eq "normal" ? "!disabled" : "disabled"}]
+    }
+}
 
 proc set_tool {t} {
-    set ::tool $t
+    switch -exact -- $t {
+        arrow  { set ::shape_kind arrow }
+        text   { set ::shape_kind text }
+        marker { set ::shape_kind marker }
+        rect - frect - hrect - brect - srect {
+            set ::shape_kind rect
+            switch -exact -- $t {
+                rect  { set ::shape_style outline }
+                frect { set ::shape_style filled }
+                hrect { set ::shape_style highlight }
+                brect { set ::shape_style blur }
+                srect { set ::shape_style spotlight }
+            }
+        }
+        oval - foval - hoval - boval - soval {
+            set ::shape_kind oval
+            switch -exact -- $t {
+                oval  { set ::shape_style outline }
+                foval { set ::shape_style filled }
+                hoval { set ::shape_style highlight }
+                boval { set ::shape_style blur }
+                soval { set ::shape_style spotlight }
+            }
+        }
+        default {
+            set ::shape_kind arrow
+        }
+    }
+    apply_shape_style
     if {$t ne "text"} {
         clear_text_preview
     }
@@ -2823,6 +2904,46 @@ proc update_export_state {} {
     } else {
        .toolbar.export state disabled
     }
+}
+proc update_capture_sensitive_ui {} {
+    set on [have_capture]
+    set st [expr {$on ? "!disabled" : "disabled"}]
+
+    if {[winfo exists .toolbar.export]} {
+        .toolbar.export state $st
+    }
+    if {[winfo exists .toolbar.undo]} {
+        .toolbar.undo state $st
+    }
+    # Open-with: only after a successful save (keep your existing rule)
+    if {[winfo exists .toolbar.open]} {
+        if {$on && [info exists ::last_export_path] &&
+            $::last_export_path ne "" && [file readable $::last_export_path]} {
+            .toolbar.open state !disabled
+        } else {
+            .toolbar.open state disabled
+        }
+    }
+
+    foreach w {
+        .tools.shape .tools.style
+        .style.color .style.thickness .style.hcolor .style.blur
+        .style.textsize .style.textfont .style.textentry .style.textplace
+        .style.marker .style.mreset
+    } {
+        if {[winfo exists $w]} {
+            catch {$w state $st}
+        }
+    }
+
+    # Capture always on
+    foreach w {.toolbar.capfull .toolbar.capreg .toolbar.delay} {
+        if {[winfo exists $w]} {
+            catch {$w state !disabled}
+        }
+    }
+
+    update_style_controls_state
 }
 # Bresenham line
 proc bresenham_line {photo x1 y1 x2 y2 color} {
