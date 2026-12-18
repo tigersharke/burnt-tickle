@@ -1,2 +1,3 @@
-Obtained from https://github.com/tcltk-depot/tkpath.git
-Using commit 47dd939396a117acaf0ef5d9e3246edd9e789d9d
+tkpath/     – vector canvas (see tkpath.COMMIT)
+xrectsel/   – X11 region geometry helper (gvalkov), Revised BSD
+              See xrectsel.COMMIT for the pinned revision.

@@ -81,19 +81,31 @@ set ::bt(without_xrectsel) 0
 set ::bt(without_imagemagick) 0
 
 # Region backends exercised under --testing (in order)
-set ::bt(test_region_methods) {
+# Preferred → fallback. Built at runtime from tools that bt_have.
+# Region: geometry tool + grab, or one-shot select+grab.
+set ::bt(region_matrix) {
     slop+scrot-a
     slop+import
     slop+magick
+    xrectsel+scrot-a
+    xrectsel+import
+    xrectsel+magick
     scrot-s
     import
 }
 
 # Fullscreen backends under --testing
-set ::bt(test_full_methods) {
+set ::bt(full_matrix) {
     scrot
     import-root
 }
+
+# Filled by bt_rebuild_capture_lists
+set ::bt(test_region_methods) {}
+set ::bt(test_full_methods) {}
+
+set ::bt(test_times_region) {}
+set ::bt(test_times_full) {}
 
 set ::blur_block 12
 set ::spotlight_sigma 8
@@ -587,9 +599,279 @@ proc bt_log {msg} {
     if {[info exists ::bt(quiet)] && $::bt(quiet)} return
     puts $msg
 }
+# Dev tree or installed helper (not necessarily on PATH)
+proc bt_bundled_xrectsel {} {
+    set candidates {}
+    if {[info exists ::appDir]} {
+        lappend candidates [file join $::appDir .. vendor xrectsel xrectsel]
+    }
+    if {[info exists ::rootDir]} {
+        lappend candidates [file join $::rootDir vendor xrectsel xrectsel]
+    }
+    if {[info exists ::env(PREFIX)] && $::env(PREFIX) ne ""} {
+        lappend candidates [file join $::env(PREFIX) lib burnt-tickle bin xrectsel]
+    }
+    lappend candidates [file join /usr/local lib burnt-tickle bin xrectsel]
+    foreach c $candidates {
+        set c [file normalize $c]
+        if {[file exists $c] && [file executable $c]} {
+            return $c
+        }
+    }
+    return ""
+}
+
+# --without-X and missing binary are the same for capture decisions.
+proc bt_have {name} {
+    switch -exact -- $name {
+        scrot {
+            if {$::bt(without_scrot)} { return 0 }
+            return [expr {[auto_execok scrot] ne ""}]
+        }
+        slop {
+            if {$::bt(without_slop)} { return 0 }
+            return [expr {[auto_execok slop] ne ""}]
+        }
+        xrectsel {
+            if {$::bt(without_xrectsel)} { return 0 }
+            return [expr {[bt_tool_path xrectsel] ne ""}]
+        }
+        import - magick {
+            if {$::bt(without_imagemagick)} { return 0 }
+            if {$name eq "magick"} {
+                return [expr {[auto_execok magick] ne ""}]
+            }
+            # import is ImageMagick legacy name
+            return [expr {[auto_execok import] ne "" || [auto_execok magick] ne ""}]
+        }
+        gs {
+            return [expr {[auto_execok gs] ne ""}]
+        }
+        default {
+            return [expr {[auto_execok $name] ne ""}]
+        }
+    }
+}
+
+proc bt_tool_path {name} {
+    if {$name eq "xrectsel"} {
+        set b [bt_bundled_xrectsel]
+        if {$b ne ""} {
+            return $b
+        }
+    }
+    set p [auto_execok $name]
+    if {$p eq ""} {
+        return ""
+    }
+    return $p
+}
+
+# Best-effort version string; never throws.
+proc bt_tool_version {name} {
+    set p [bt_tool_path $name]
+    if {$p eq ""} { return "" }
+    switch -exact -- $name {
+        scrot {
+            if {![catch {exec -ignorestderr $p -v} out]} {
+                return [string trim [lindex [split $out \n] 0]]
+            }
+            if {![catch {exec -ignorestderr $p --version} out]} {
+                return [string trim [lindex [split $out \n] 0]]
+            }
+        }
+        slop {
+            if {![catch {exec -ignorestderr $p -v} out]} {
+                return [string trim [lindex [split $out \n] 0]]
+            }
+            if {![catch {exec -ignorestderr $p --version} out]} {
+                return [string trim [lindex [split $out \n] 0]]
+            }
+        }
+        xrectsel {
+            if {![catch {exec -ignorestderr $p -h} out]} {
+                set line [lindex [split $out \n] 0]
+                if {$line ne ""} { return [string trim $line] }
+            }
+            if {![catch {exec -ignorestderr $p --version} out]} {
+                return [string trim [lindex [split $out \n] 0]]
+            }
+            return "present (no --version)"
+        }
+        magick {
+            if {![catch {exec -ignorestderr $p -version} out]} {
+                return [string trim [lindex [split $out \n] 0]]
+            }
+        }
+        import {
+            if {![catch {exec -ignorestderr $p -version} out]} {
+                return [string trim [lindex [split $out \n] 0]]
+            }
+            # often a symlink script; try magick
+            return [bt_tool_version magick]
+        }
+        gs {
+            if {![catch {exec -ignorestderr $p --version} out]} {
+                return [string trim [lindex [split $out \n] 0]]
+            }
+        }
+    }
+    return "present"
+}
+proc bt_any_region_backend {} {
+    foreach m $::bt(region_matrix) {
+        if {[bt_region_method_ok $m]} {
+            return 1
+        }
+    }
+    return 0
+}
+
+proc bt_any_full_backend {} {
+    foreach m $::bt(full_matrix) {
+        if {[bt_full_method_ok $m]} {
+            return 1
+        }
+    }
+    return 0
+}
+
+proc bt_region_method_ok {m} {
+    switch -exact -- $m {
+        slop+scrot-a   { return [expr {[bt_have slop] && [bt_have scrot]}] }
+        slop+import    { return [expr {[bt_have slop] && [bt_have import]}] }
+        slop+magick    { return [expr {[bt_have slop] && [bt_have magick]}] }
+        xrectsel+scrot-a { return [expr {[bt_have xrectsel] && [bt_have scrot]}] }
+        xrectsel+import  { return [expr {[bt_have xrectsel] && [bt_have import]}] }
+        xrectsel+magick  { return [expr {[bt_have xrectsel] && [bt_have magick]}] }
+        scrot-s        { return [bt_have scrot] }
+        import         { return [bt_have import] }
+        default        { return 0 }
+    }
+}
+
+proc bt_full_method_ok {m} {
+    switch -exact -- $m {
+        scrot       { return [bt_have scrot] }
+        import-root { return [bt_have import] }
+        default     { return 0 }
+    }
+}
+
+proc bt_rebuild_capture_lists {} {
+    set reg {}
+    foreach m $::bt(region_matrix) {
+        if {[bt_region_method_ok $m]} {
+            lappend reg $m
+        }
+    }
+    set ::bt(test_region_methods) $reg
+
+    set full {}
+    foreach m $::bt(full_matrix) {
+        if {[bt_full_method_ok $m]} {
+            lappend full $m
+        }
+    }
+    set ::bt(test_full_methods) $full
+    set ::bt(test_index_region) 0
+    set ::bt(test_index_full) 0
+    set ::bt(test_region_done) 0
+    set ::bt(test_full_done) 0
+    set ::bt(test_times_region) {}
+    set ::bt(test_times_full) {}
+}
+
+proc bt_tool_status_line {name} {
+    set flagMap {
+        scrot without_scrot
+        slop without_slop
+        xrectsel without_xrectsel
+        import without_imagemagick
+        magick without_imagemagick
+    }
+    set flag ""
+    if {[dict exists $flagMap $name]} {
+        set flag [dict get $flagMap $name]
+    }
+    if {$flag ne "" && $::bt($flag)} {
+        return [format "  %-10s absent (--without-%s)" $name \
+            [string map {without_ ""} $flag]]
+    }
+    # without_imagemagick maps to flag name "imagemagick" in argv
+    if {$name eq "import" || $name eq "magick"} {
+        if {$::bt(without_imagemagick)} {
+            return [format "  %-10s absent (--without-imagemagick)" $name]
+        }
+    }
+    set p [bt_tool_path $name]
+    if {$p eq ""} {
+        return [format "  %-10s absent (not found)" $name]
+    }
+    set ver [bt_tool_version $name]
+    if {$ver eq ""} { set ver "present" }
+    return [format "  %-10s %s\n             %s" $name $ver $p]
+}
+
+proc bt_startup_banner {} {
+    set tkpathVer "?"
+    catch { set tkpathVer [package require tkpath] }
+
+    bt_log "============================================================"
+    bt_log "$::app(name) $::app(version)"
+    bt_log "  Tcl [info patchlevel]   Tk [package require Tk]   tkpath $tkpathVer"
+    set flags {}
+    if {$::bt(testing)} { lappend flags --testing }
+    if {$::bt(sample)}  { lappend flags --sample }
+    if {$::bt(quiet)}   { lappend flags --quiet }
+    if {$::bt(without_scrot)}       { lappend flags --without-scrot }
+    if {$::bt(without_slop)}        { lappend flags --without-slop }
+    if {$::bt(without_xrectsel)}    { lappend flags --without-xrectsel }
+    if {$::bt(without_imagemagick)} { lappend flags --without-imagemagick }
+    if {[llength $flags]} {
+        bt_log "  Flags: $flags"
+    } else {
+        bt_log "  Flags: (none)"
+    }
+    bt_log "Tools:"
+    foreach t {scrot slop xrectsel import magick gs} {
+        bt_log [bt_tool_status_line $t]
+    }
+    bt_rebuild_capture_lists
+    bt_log "Region order (available):"
+    if {[llength $::bt(test_region_methods)] == 0} {
+        bt_log "  (none — region capture will fail until a tool is available)"
+    } else {
+        set i 0
+        foreach m $::bt(test_region_methods) {
+            incr i
+            bt_log [format "  %d. %s" $i $m]
+        }
+    }
+    bt_log "Fullscreen order (available):"
+    if {[llength $::bt(test_full_methods)] == 0} {
+        bt_log "  (none)"
+    } else {
+        set i 0
+        foreach m $::bt(test_full_methods) {
+            incr i
+            bt_log [format "  %d. %s" $i $m]
+        }
+    }
+    if {$::bt(testing)} {
+        bt_log "TEST mode: each Capture click uses the next method in the list."
+        bt_log "  Region methods need a manual selection when the tool prompts."
+    }
+    if {$::bt(sample)} {
+        bt_log "SAMPLE: built-in test card will load after UI is ready."
+    }
+    bt_log "============================================================"
+}
+
 proc parse_argv {} {
     set ::bt(quiet) 0
     set ::bt(testing) 0
+    set ::bt(sample) 0
     set ::bt(without_scrot) 0
     set ::bt(without_slop) 0
     set ::bt(without_xrectsel) 0
@@ -598,125 +880,59 @@ proc parse_argv {} {
     set rest {}
     foreach a $::argv {
         switch -exact -- $a {
-            -q - --quiet {
-                set ::bt(quiet) 1
-            }
-            --sample {
-                set ::bt(sample) 1
-            }
-            --testing {
-                set ::bt(testing) 1
-            }
-            --without-scrot {
-                set ::bt(without_scrot) 1
-            }
-            --without-slop {
-                set ::bt(without_slop) 1
-            }
-            --without-xrectsel {
-                set ::bt(without_xrectsel) 1
-            }
-            --without-imagemagick {
-                set ::bt(without_imagemagick) 1
-            }
+            -q - --quiet { set ::bt(quiet) 1 }
+            --sample { set ::bt(sample) 1 }
+            --testing { set ::bt(testing) 1 }
+            --without-scrot { set ::bt(without_scrot) 1 }
+            --without-slop { set ::bt(without_slop) 1 }
+            --without-xrectsel { set ::bt(without_xrectsel) 1 }
+            --without-imagemagick { set ::bt(without_imagemagick) 1 }
             -h - --help {
                 puts "Usage: burnt-tickle \[options\]"
                 puts "  -q, --quiet              less terminal diagnostics"
                 puts "  --sample                 load built-in test image (no capture)"
                 puts "  --testing                cycle capture backends one per click"
-                puts "  --without-scrot          skip scrot (test fallbacks)"
-                puts "  --without-slop           skip slop"
-                puts "  --without-xrectsel       skip xrectsel"
-                puts "  --without-imagemagick    skip magick/import"
+                puts "  --without-scrot          treat scrot as not installed"
+                puts "  --without-slop           treat slop as not installed"
+                puts "  --without-xrectsel       treat xrectsel as not installed"
+                puts "  --without-imagemagick    treat magick/import as not installed"
                 puts "  -h, --help               this help"
                 exit 0
             }
-            default {
-                lappend rest $a
-            }
+            default { lappend rest $a }
         }
     }
     set ::argv $rest
-
-    if {$::bt(testing)} {
-        bt_log "TEST mode on: each capture uses the next backend in the list."
-    }
-    foreach {flag name} {
-        without_scrot scrot
-        without_slop slop
-        without_xrectsel xrectsel
-        without_imagemagick imagemagick
-    } {
-        if {$::bt($flag)} {
-            bt_log "WITHOUT: $name (skipped at runtime)"
-        }
-    }
-    if {$::bt(sample)} {
-        bt_log "SAMPLE: will load built-in test card after UI is ready"
-    }
-    if {$::bt(testing)} {
-        set reg {}
-        foreach m $::bt(test_region_methods) {
-            if {$::bt(without_scrot) && [string match *scrot* $m]} {
-                continue
-            }
-            if {$::bt(without_imagemagick) &&
-                ([string match *import* $m] || [string match *magick* $m])} {
-                continue
-            }
-            if {$::bt(without_slop) && [string match slop* $m]} {
-                continue
-            }
-            lappend reg $m
-        }
-        if {[llength $reg] == 0} {
-            # last-ditch list if everything was filtered out
-            if {!$::bt(without_imagemagick)} {
-                set reg {import}
-            } elseif {!$::bt(without_scrot)} {
-                set reg {scrot-s}
-            }
-        }
-        set ::bt(test_region_methods) $reg
-        set ::bt(test_index_region) 0
-        bt_log "TEST region methods: $reg"
-
-        set full {}
-        foreach m $::bt(test_full_methods) {
-            if {$::bt(without_scrot) && $m eq "scrot"} {
-                continue
-            }
-            if {$::bt(without_imagemagick) && $m eq "import-root"} {
-                continue
-            }
-            lappend full $m
-        }
-        set ::bt(test_full_methods) $full
-        set ::bt(test_index_full) 0
-        bt_log "TEST fullscreen methods: $full"
-    }
+    bt_startup_banner
 }
 
 proc test_region_method {} {
-    if {!$::bt(testing)} {
-        return ""
-    }
+    if {!$::bt(testing)} { return "" }
     if {[info exists ::bt(test_region_done)] && $::bt(test_region_done)} {
         return ""
     }
+    if {[llength $::bt(test_region_methods)] == 0} { return "" }
     return [lindex $::bt(test_region_methods) $::bt(test_index_region)]
 }
 
-proc test_advance_region {} {
+proc test_advance_region {{elapsed_ms 0} {result "?"}} {
     if {!$::bt(testing)} return
-    if {[info exists ::bt(test_region_done)] && $::bt(test_region_done)} {
-        return
+    if {[info exists ::bt(test_region_done)] && $::bt(test_region_done)} return
+
+    set m [lindex $::bt(test_region_methods) $::bt(test_index_region)]
+    if {$m ne ""} {
+        lappend ::bt(test_times_region) [list $m $result $elapsed_ms]
+        bt_log [format "TEST result: %-20s  %s  %sms" $m $result $elapsed_ms]
     }
+
     incr ::bt(test_index_region)
     if {$::bt(test_index_region) >= [llength $::bt(test_region_methods)]} {
-        bt_log "TEST: all region backends tried (end of test list)."
-        bt_log "TEST: region cycle complete — further region captures use normal behavior until restart."
-        bt_log ""
+        bt_log "TEST: region cycle complete. Summary:"
+        foreach row $::bt(test_times_region) {
+            lassign $row mm rr ms
+            bt_log [format "  %-20s  %-6s  %sms" $mm $rr $ms]
+        }
+        bt_log "Further region captures use the same availability rules (normal order)."
         bt_log ""
         set ::bt(test_region_done) 1
         set ::bt(test_index_region) 0
@@ -724,25 +940,32 @@ proc test_advance_region {} {
 }
 
 proc test_full_method {} {
-    if {!$::bt(testing)} {
-        return ""
-    }
+    if {!$::bt(testing)} { return "" }
     if {[info exists ::bt(test_full_done)] && $::bt(test_full_done)} {
         return ""
     }
+    if {[llength $::bt(test_full_methods)] == 0} { return "" }
     return [lindex $::bt(test_full_methods) $::bt(test_index_full)]
 }
 
-proc test_advance_full {} {
+proc test_advance_full {{elapsed_ms 0} {result "?"}} {
     if {!$::bt(testing)} return
-    if {[info exists ::bt(test_full_done)] && $::bt(test_full_done)} {
-        return
+    if {[info exists ::bt(test_full_done)] && $::bt(test_full_done)} return
+
+    set m [lindex $::bt(test_full_methods) $::bt(test_index_full)]
+    if {$m ne ""} {
+        lappend ::bt(test_times_full) [list $m $result $elapsed_ms]
+        bt_log [format "TEST result: %-20s  %s  %sms" $m $result $elapsed_ms]
     }
+
     incr ::bt(test_index_full)
     if {$::bt(test_index_full) >= [llength $::bt(test_full_methods)]} {
-        bt_log "TEST: all fullscreen backends tried (end of test list)."
-        bt_log "TEST: fullscreen cycle complete — further fullscreen captures use normal behavior until restart."
-        bt_log ""
+        bt_log "TEST: fullscreen cycle complete. Summary:"
+        foreach row $::bt(test_times_full) {
+            lassign $row mm rr ms
+            bt_log [format "  %-20s  %-6s  %sms" $mm $rr $ms]
+        }
+        bt_log "Further fullscreen captures use the same availability rules."
         bt_log ""
         set ::bt(test_full_done) 1
         set ::bt(test_index_full) 0
@@ -1133,6 +1356,12 @@ proc stroke_opts {} {
 }
 proc capture_fullscreen {} {
     update idletasks
+    if {![bt_any_full_backend]} {
+        set msg "No fullscreen capture backend available (scrot and/or ImageMagick)."
+        bt_log $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
+        return
+    }
 
     set sw [winfo screenwidth .]
     set sh [winfo screenheight .]
@@ -1141,6 +1370,7 @@ proc capture_fullscreen {} {
     set cfgdir [config_dir]
     file mkdir $cfgdir
     set tmp [file join $cfgdir burnt-tickle-capture.png]
+    set t0 [clock milliseconds]
     catch {file delete -force $tmp}
 
     set force [test_full_method]
@@ -1167,13 +1397,14 @@ proc capture_fullscreen {} {
     } elseif {$force eq "import-root"} {
         set tryScrot 0
     }
-    if {$::bt(without_scrot)} {
-        set tryScrot 0
-        bt_log "scrot skipped (--without-scrot)"
-    }
-    if {$::bt(without_imagemagick)} {
-        set tryImport 0
-        bt_log "import skipped (--without-imagemagick)"
+    if {![bt_have scrot]} { set tryScrot 0 }
+    if {![bt_have import]} { set tryImport 0 }
+
+    if {$force ne ""} {
+        set n [expr {$::bt(test_index_full) + 1}]
+        set tot [llength $::bt(test_full_methods)]
+        bt_log ""
+        bt_log "--- TEST fullscreen $n/$tot: $force ---"
     }
 
     if {$tryScrot} {
@@ -1182,8 +1413,10 @@ proc capture_fullscreen {} {
             set ok 1
             set how "scrot"
         } else {
-            bt_log "scrot failed: $err1"
+            bt_log "scrot failed"
         }
+    } else {
+        bt_log "skip scrot (unavailable)"
     }
 
     if {!$ok && $tryImport} {
@@ -1192,15 +1425,19 @@ proc capture_fullscreen {} {
             set ok 1
             set how "import root"
         } else {
-            bt_log "import root failed: $err2"
+            bt_log "import root failed"
         }
+    } elseif {!$ok} {
+        bt_log "skip import (unavailable)"
     }
 
     wm geometry . $oldgeom
     raise .
     update
 
-    test_advance_full
+    set elapsed [expr {[clock milliseconds] - $t0}]
+    set result [expr {$ok ? "OK" : "FAIL"}]
+    test_advance_full $elapsed $result
 
     if {!$ok || ![file exists $tmp]} {
         set msg "Could not capture the screen."
@@ -1215,7 +1452,7 @@ proc capture_fullscreen {} {
         return
     }
 
-    bt_log "Captured via $how ($tmp)"
+    bt_log "Captured via $how ($tmp)  ${elapsed}ms"
     load_image_file $tmp
 }
 # Parse "X Y W H" or "WxH+X+Y" into a list: x y w h
@@ -1236,6 +1473,15 @@ proc parse_geom {s} {
 }
 proc capture_region {} {
     update idletasks
+    if {![bt_any_region_backend]} {
+        set msg "No region capture backend available.\n"
+        append msg "Need a geometry tool (slop or xrectsel) plus a grab tool\n"
+        append msg "(scrot and/or ImageMagick), or scrot -s / import alone.\n"
+        append msg "Check --without-* flags and installed tools (see startup banner)."
+        bt_log $msg
+        tk_messageBox -icon error -title "Capture failed" -message $msg
+        return
+    }
 
     set cfgdir [config_dir]
     if {[catch {file mkdir $cfgdir} errMk]} {
@@ -1247,12 +1493,17 @@ proc capture_region {} {
     set tmp [file join $cfgdir burnt-tickle-region.png]
     catch {file delete -force $tmp}
 
+    set t0 [clock milliseconds]
     set force [test_region_method]
     if {$force ne ""} {
+        set n [expr {$::bt(test_index_region) + 1}]
+        set tot [llength $::bt(test_region_methods)]
         bt_log ""
-        bt_log "TEST: region backend -> $force"
+        bt_log "--- TEST region $n/$tot: $force ---"
     }
 
+    # If not in a forced test step, pick first available matrix method
+    # by running the normal chain (all wants on, gated by bt_have).
     set oldgeom [wm geometry .]
     wm geometry . +5000+0
     update
@@ -1261,109 +1512,106 @@ proc capture_region {} {
 
     set ok 0
     set how ""
-    set x 0
-    set y 0
-    set w 0
-    set h 0
+    set x 0; set y 0; set w 0; set h 0
     set haveGeom 0
 
-    set wantSlop 1
-    set wantScrotA 1
-    set wantImport 1
-    set wantMagick 1
-    set wantScrotS 1
-    set wantImportSel 1
+    set wantSlop 0
+    set wantXrect 0
+    set wantScrotA 0
+    set wantImport 0
+    set wantMagick 0
+    set wantScrotS 0
+    set wantImportSel 0
 
-    switch -exact -- $force {
-        slop+scrot-a {
-            set wantImport 0
-            set wantMagick 0
-            set wantScrotS 0
-            set wantImportSel 0
-        }
-        slop+import {
-            set wantScrotA 0
-            set wantMagick 0
-            set wantScrotS 0
-            set wantImportSel 0
-        }
-        slop+magick {
-            set wantScrotA 0
-            set wantImport 0
-            set wantScrotS 0
-            set wantImportSel 0
-        }
-        scrot-s {
-            set wantSlop 0
-            set wantScrotA 0
-            set wantImport 0
-            set wantMagick 0
-            set wantImportSel 0
-        }
-        import {
-            set wantSlop 0
-            set wantScrotA 0
-            set wantImport 0
-            set wantMagick 0
-            set wantScrotS 0
-        }
-        "" {
-            # normal: try everything in order
-        }
-        default {
-            bt_log "TEST: unknown region method $force"
-        }
-    }
-    # Honor --without-* (also narrows --testing attempts)
-    if {$::bt(without_slop)} {
-        # still allow xrectsel unless also without
-        if {$how eq "" || 1} {
-            # disable slop only inside geometry block via flags:
-        }
-    }
-    if {$::bt(without_scrot)} {
-        set wantScrotA 0
-        set wantScrotS 0
-    }
-    if {$::bt(without_imagemagick)} {
-        set wantImport 0
-        set wantMagick 0
-        set wantImportSel 0
-    }
-
-    # --- geometry via slop / xrectsel ---
-    if {$wantSlop} {
-        set raw ""
-        if {!$::bt(without_slop)} {
-       		 if {![catch {exec -ignorestderr slop -f "%x %y %w %h"} out]} {
-           		 set raw [string trim $out]
-           		 set how "slop"
-           		 bt_log "slop ok: '$raw'"
-      		  } else {
-           		 bt_log "slop failed: $out"
-		 	  }
-        } else {
-            bt_log "slop skipped (--without-slop)"
-        }
-        if {$raw eq "" && !$::bt(without_xrectsel)} {
-            if {![catch {exec -ignorestderr xrectsel -f "%x %y %w %h"} out2]} {
-                set raw [string trim $out2]
-                set how "xrectsel"
-                bt_log "xrectsel ok: '$raw'"
-            } else {
-                bt_log "xrectsel failed: $out2"
+    if {$force eq ""} {
+        # Normal: enable every stage; bt_have gates exec
+        set wantSlop 1
+        set wantXrect 1
+        set wantScrotA 1
+        set wantImport 1
+        set wantMagick 1
+        set wantScrotS 1
+        set wantImportSel 1
+    } else {
+        switch -exact -- $force {
+            slop+scrot-a {
+                set wantSlop 1
+                set wantScrotA 1
             }
-        } elseif {$raw eq "" && $::bt(without_xrectsel)} {
-            bt_log "xrectsel skipped (--without-xrectsel)"
+            slop+import {
+                set wantSlop 1
+                set wantImport 1
+            }
+            slop+magick {
+                set wantSlop 1
+                set wantMagick 1
+            }
+            xrectsel+scrot-a {
+                set wantXrect 1
+                set wantScrotA 1
+            }
+            xrectsel+import {
+                set wantXrect 1
+                set wantImport 1
+            }
+            xrectsel+magick {
+                set wantXrect 1
+                set wantMagick 1
+            }
+            scrot-s {
+                set wantScrotS 1
+            }
+            import {
+                set wantImportSel 1
+            }
+            default {
+                bt_log "TEST: unknown region method $force"
+            }
         }
-        if {$raw ne ""} {
-            set g [parse_geom $raw]
-            if {[llength $g] == 4} {
-                lassign $g x y w h
-                if {$w > 0 && $h > 0} {
-                    set haveGeom 1
-                    bt_log "Region geometry via $how: ${w}x${h}+${x}+${y}"
-                }
+    }
+
+    # --- geometry ---
+    set raw ""
+    if {$wantSlop && [bt_have slop]} {
+        if {![catch {exec -ignorestderr slop -f "%x %y %w %h"} out]} {
+            set raw [string trim $out]
+            set how "slop"
+            bt_log "geometry: slop -> '$raw'"
+        } else {
+            bt_log "geometry: slop failed"
+        }
+    } elseif {$wantSlop && ![bt_have slop]} {
+        bt_log "geometry: skip slop (unavailable)"
+    }
+
+    if {$raw eq "" && $wantXrect && [bt_have xrectsel]} {
+        if {![catch {exec -ignorestderr xrectsel -f "%x %y %w %h"} out2]} {
+            set raw [string trim $out2]
+            set how "xrectsel"
+            bt_log "geometry: xrectsel -> '$raw'"
+        } else {
+            bt_log "geometry: xrectsel failed"
+        }
+    } elseif {$raw eq "" && $wantXrect && ![bt_have xrectsel]} {
+        bt_log "geometry: skip xrectsel (unavailable)"
+    }
+
+    # Normal mode: if neither slop nor xrect forced-only path, still try xrect after slop
+    if {$force eq "" && $raw eq "" && [bt_have xrectsel]} {
+        if {![catch {exec -ignorestderr xrectsel -f "%x %y %w %h"} out2]} {
+            set raw [string trim $out2]
+            set how "xrectsel"
+            bt_log "geometry: xrectsel -> '$raw'"
+        }
+    }
+
+    if {$raw ne ""} {
+        set g [parse_geom $raw]
+        if {[llength $g] == 4} {
+            lassign $g x y w h
+            if {$w > 0 && $h > 0} {
+                set haveGeom 1
+                bt_log "Region geometry via $how: ${w}x${h}+${x}+${y}"
             }
         }
     }
@@ -1373,56 +1621,57 @@ proc capture_region {} {
     }
 
     if {$haveGeom} {
-        if {$wantScrotA} {
+        if {$wantScrotA && [bt_have scrot]} {
             if {![catch {
                 exec -ignorestderr scrot -a ${x},${y},${w},${h} -o $tmp
             } errA] && [file exists $tmp] && [file size $tmp] >= 32} {
                 set ok 1
                 set how "$how+scrot -a"
             } else {
-                bt_log "scrot -a failed: $errA"
+                bt_log "grab: scrot -a failed"
             }
         }
-        if {!$ok && $wantImport} {
+        if {!$ok && $wantImport && [bt_have import]} {
             if {![catch {
                 exec -ignorestderr import -window root -crop ${w}x${h}+${x}+${y} $tmp
             } errI] && [file exists $tmp] && [file size $tmp] >= 32} {
                 set ok 1
                 set how "$how+import"
             } else {
-                bt_log "import crop failed: $errI"
+                bt_log "grab: import crop failed"
             }
         }
-        if {!$ok && $wantMagick} {
+        if {!$ok && $wantMagick && [bt_have magick]} {
             if {![catch {
                 exec -ignorestderr magick x:root -crop ${w}x${h}+${x}+${y} +repage $tmp
             } errM] && [file exists $tmp] && [file size $tmp] >= 32} {
                 set ok 1
                 set how "$how+magick"
             } else {
-                bt_log "magick crop failed: $errM"
+                bt_log "grab: magick crop failed"
             }
         }
     }
 
-    if {!$ok && $wantScrotS} {
-        bt_log "Falling back to scrot -s"
+    if {!$ok && $wantScrotS && [bt_have scrot]} {
+        bt_log "select+grab: scrot -s"
         if {![catch {exec -ignorestderr scrot -s -o $tmp} errS] &&
             [file exists $tmp] && [file size $tmp] >= 32} {
             set ok 1
             set how "scrot -s"
         } else {
-            bt_log "scrot -s failed: $errS"
+            bt_log "select+grab: scrot -s failed or cancelled"
         }
     }
 
-    if {!$ok && $wantImportSel} {
+    if {!$ok && $wantImportSel && [bt_have import]} {
+        bt_log "select+grab: import"
         if {![catch {exec -ignorestderr import $tmp} err2] &&
             [file exists $tmp] && [file size $tmp] >= 32} {
             set ok 1
             set how "import"
         } else {
-            bt_log "import region failed: $err2"
+            bt_log "select+grab: import failed or cancelled"
         }
     }
 
@@ -1430,10 +1679,15 @@ proc capture_region {} {
     raise .
     update
 
-    test_advance_region
+    set elapsed [expr {[clock milliseconds] - $t0}]
+    set result [expr {$ok ? "OK" : "FAIL"}]
+    test_advance_region $elapsed $result
 
     if {!$ok || ![file exists $tmp]} {
         set msg "Region capture cancelled or failed."
+        if {$force ne ""} {
+            append msg "\n(TEST method was: $force)"
+        }
         bt_log $msg
         tk_messageBox -icon error -title "Capture failed" -message $msg
         return
@@ -1445,9 +1699,10 @@ proc capture_region {} {
         return
     }
 
-    bt_log "Region via $how ($tmp)"
+    bt_log "Region via $how ($tmp)  ${elapsed}ms"
     load_image_file $tmp
 }
+#---
 
 proc clear_text_preview {} {
     .c delete text_preview

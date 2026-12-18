@@ -45,6 +45,16 @@ Inspired by classic Flameshot-style workflows without Qt/Wayland requirements.
   double-click desktop for a large/fullscreen-style grab (tool-dependent)
 - Delay spinbox: wait before fullscreen grab, or after region geometry before the shot
 
+## Capture helpers
+
+Region and fullscreen capture use external tools when present on the
+system (or bundled helpers such as xrectsel). Availability is detected
+**each time Burnt Tickle starts**, not only when the package was built.
+Installing or removing scrot, slop, ImageMagick, or xrectsel later
+changes the startup banner and the capture order without reinstalling
+Burnt Tickle. Optional `--without-*` flags force a tool to be ignored
+for testing.
+
 ## CLI
 - `-q` / `--quiet` — less terminal logging
 - `--testing` — cycle capture backends (developer triage)
