@@ -1803,25 +1803,19 @@ proc create_ui {} {
     ttk::frame .tools
     pack .tools -side top -fill x -padx 4 -pady 2
 
-    foreach {t label} {
-        arrow  Arrow
-        rect   {Outline rect}
-        frect  {Filled rect}
-        hrect  {Highlight rect}
-        brect  {Blur rect}
-        srect  {Spotlight rect}
-        oval   {Outline oval}
-        foval  {Filled oval}
-        hoval  {Highlight oval}
-        boval  {Blur oval}
-        soval  {Spotlight oval}
-        text   Text
-		marker {number}
-    } {
-        ttk::button .tools.$t -text $label -command [list set_tool $t]
-        pack .tools.$t -side left -padx 2
-    }
+    ttk::label .tools.sl -text "Shape:"
+    ttk::combobox .tools.shape -width 10 -state readonly \
+        -values {arrow rect oval text marker} \
+        -textvariable ::shape_kind
+    bind .tools.shape <<ComboboxSelected>> apply_shape_style
 
+    ttk::label .tools.yl -text "Style:"
+    ttk::combobox .tools.style -width 12 -state readonly \
+        -values {outline filled highlight blur spotlight} \
+        -textvariable ::shape_style
+    bind .tools.style <<ComboboxSelected>> apply_shape_style
+
+    pack .tools.sl .tools.shape .tools.yl .tools.style -side left -padx 3
     # Row 3: style controls
     ttk::frame .style
     pack .style -side top -fill x -padx 4 -pady 2
@@ -1895,6 +1889,7 @@ proc create_ui {} {
     refresh_checker
     bind .c <Configure> { refresh_checker }
     update_export_state
+    update_capture_sensitive_ui
     # Bindings
     bind .c <ButtonPress-1>   { start_draw %x %y }
     bind .c <B1-Motion>       { motion_draw %x %y %s }
@@ -2192,6 +2187,7 @@ proc load_image_file {path} {
     set_status "Loaded ${::img_width}x${::img_height}. Hold Shift for constrained shapes."
     refresh_checker
     update_export_state
+    update_capture_sensitive_ui
 }
 proc fit_window_to_image {} {
 #---
