@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.2.3"
+set ::app(version)     "0.2.4"
 
 set ::tool        "arrow"     ;# effective id used by draw code
 set ::shape_kind  "arrow"     ;# arrow | rect | oval | text | marker
@@ -44,6 +44,12 @@ set ::text_fonts_from_conf {}
 
 set ::text_fonts_default {Bangers Chewy Times "DejaVu Sans"}
 
+set ::pending_text_x {}
+set ::pending_text_y {}
+set ::text_entry_value ""
+set ::text_preview_id {}
+set ::text_preview_suppressed 0
+
 set ::highlight_color "#FFFF00"   ;# yellow
 set ::highlight_opacity 0.35
 
@@ -51,10 +57,6 @@ set ::highlight_opacity 0.35
 #set ::img_height       1080
 set ::img_width  0
 set ::img_height 0
-
-set ::pending_text_x {}
-set ::pending_text_y {}
-set ::text_entry_value ""
 
 set ::status_text "Ready."
 
@@ -83,6 +85,7 @@ set ::bt(without_scrot) 0
 set ::bt(without_slop) 0
 set ::bt(without_xrectsel) 0
 set ::bt(without_imagemagick) 0
+set ::bt(without_xwd) 0
 
 # Region backends exercised under --testing (in order)
 # Preferred → fallback. Built at runtime from tools that bt_have.
@@ -649,8 +652,9 @@ proc bt_have {name} {
             # import is ImageMagick legacy name
             return [expr {[auto_execok import] ne "" || [auto_execok magick] ne ""}]
         }
-        gs {
-            return [expr {[auto_execok gs] ne ""}]
+        xwd {
+            if {$::bt(without_xwd)} { return 0 }
+            return [expr {[auto_execok xwd] ne ""}]
         }
         default {
             return [expr {[auto_execok $name] ne ""}]
@@ -714,10 +718,9 @@ proc bt_tool_version {name} {
             # often a symlink script; try magick
             return [bt_tool_version magick]
         }
-        gs {
-            if {![catch {exec -ignorestderr $p --version} out]} {
-                return [string trim [lindex [split $out \n] 0]]
-            }
+        xwd {
+            # typically no useful --version
+            return "X11 xwd"
         }
     }
     return "present"
@@ -808,6 +811,9 @@ proc bt_tool_status_line {name} {
             return [format "  %-10s absent (--without-imagemagick)" $name]
         }
     }
+    if {$name eq "xwd" && [info exists ::bt(without_xwd)] && $::bt(without_xwd)} {
+        return [format "  %-10s absent (--without-xwd)" $name]
+    }
     set p [bt_tool_path $name]
     if {$p eq ""} {
         return [format "  %-10s absent (not found)" $name]
@@ -832,13 +838,14 @@ proc bt_startup_banner {} {
     if {$::bt(without_slop)}        { lappend flags --without-slop }
     if {$::bt(without_xrectsel)}    { lappend flags --without-xrectsel }
     if {$::bt(without_imagemagick)} { lappend flags --without-imagemagick }
+    if {$::bt(without_xwd)} { lappend flags --without-xwd }
     if {[llength $flags]} {
         bt_log "  Flags: $flags"
     } else {
         bt_log "  Flags: (none)"
     }
     bt_log "Tools:"
-    foreach t {scrot slop xrectsel import magick gs} {
+    foreach t {scrot slop xrectsel import magick xwd} {
         bt_log [bt_tool_status_line $t]
     }
     bt_rebuild_capture_lists
@@ -891,6 +898,7 @@ proc parse_argv {} {
             --without-slop { set ::bt(without_slop) 1 }
             --without-xrectsel { set ::bt(without_xrectsel) 1 }
             --without-imagemagick { set ::bt(without_imagemagick) 1 }
+            --without-xwd { set ::bt(without_xwd) 1 }
             -h - --help {
                 puts "Usage: burnt-tickle \[options\]"
                 puts "  -q, --quiet              less terminal diagnostics"
@@ -900,6 +908,7 @@ proc parse_argv {} {
                 puts "  --without-slop           treat slop as not installed"
                 puts "  --without-xrectsel       treat xrectsel as not installed"
                 puts "  --without-imagemagick    treat magick/import as not installed"
+                puts "  --without-xwd           treat xwd as not installed"
                 puts "  -h, --help               this help"
                 exit 0
             }
@@ -1716,47 +1725,115 @@ proc capture_region {} {
     bt_log "Region via $how ($tmp)  ${elapsed}ms"
     load_image_file $tmp
 }
-#---
+
+proc text_ghost_string {} {
+    set t [string trim $::text_entry_value]
+    if {$t eq ""} {
+        return "Text"
+    }
+    return $t
+}
+
+proc cancel_text_preview {} {
+    set ::text_preview_suppressed 1
+    clear_text_preview
+    set_status "Text preview cancelled (move alone will not restore it)."
+}
 
 proc clear_text_preview {} {
-    .c delete text_preview
+    if {[winfo exists .c]} {
+        catch {.c delete textpreview}
+    }
+    set ::text_preview_id {}
 }
-proc show_text_preview {x y} {
-    clear_text_preview
 
-    set fnt [list $::text_font $::text_size]
-    set sample [string trim $::text_entry_value]
-    if {$sample eq ""} {
-        set sample "Text"
+proc show_text_preview {x y} {
+    if {![winfo exists .c]} { return }
+    if {$::tool ne "text" && $::shape_kind ne "text"} {
+        clear_text_preview
+        return
+    }
+    if {$::text_preview_suppressed} {
+        return
     }
 
-    set tw [font measure $fnt $sample]
-    set th [font metrics $fnt -linespace]
-    set pad [expr {max(4, int($::text_size * 0.45))}]
-    set tw [expr {$tw + $pad}]
+    set ::pending_text_x $x
+    set ::pending_text_y $y
 
-    set x2 [expr {$x + $tw}]
-    set y2 [expr {$y + $th}]
+    set txt [text_ghost_string]
+    if {[string trim $::text_entry_value] ne ""} {
+        set txt "$txt  "
+    } else {
+        set txt "Text  "
+    }
 
-    # Box (stand-in for future marching ants / rotation handle)
-    .c create prect $x $y $x2 $y2 \
-        -stroke #00ccff -strokewidth 1 \
-        -fill "" \
-        -tags text_preview
+    set font [list $::text_font $::text_size]
+    set existing [.c find withtag textpreview]
 
-    # Baseline / insert cue
-    .c create polyline [list $x $y2 $x2 $y2] \
-        -stroke #00ccff -strokewidth 1 \
-        -tags text_preview
-
-    # Optional: faint sample so placement is obvious
-    .c create text $x $y \
-        -text $sample \
-        -fill #00ccff \
-        -anchor nw \
-        -font $fnt \
-        -tags text_preview
+    if {[llength $existing] == 1} {
+        set ::text_preview_id [lindex $existing 0]
+        .c coords $::text_preview_id $x $y
+        .c itemconfigure $::text_preview_id \
+            -text $txt -font $font -fill #00e5ff -anchor nw
+    } else {
+        catch {.c delete textpreview}
+        set ::text_preview_id [.c create text $x $y \
+            -text $txt \
+            -anchor nw \
+            -fill #00e5ff \
+            -font $font \
+            -tags [list textpreview]]
+    }
+    catch {.c raise textpreview}
 }
+
+proc place_pending_text {} {
+    if {$::shape_kind ne "text" && $::tool ne "text"} {
+        set ::shape_kind text
+        apply_shape_style
+        if {[winfo exists .tools.shape]} {
+            focus -force .tools.shape
+            catch {.tools.shape selection range 0 end}
+        }
+        set_status "Switched Shape to text. Move over the image, then click or Place text."
+        return
+    }
+
+    set txt [string trim $::text_entry_value]
+    if {$txt eq ""} {
+        set_status "Type something in the Text field first (or Place uses the ghost only after you type)."
+        if {[winfo exists .style.textentry]} {
+            focus -force .style.textentry
+        }
+        return
+    }
+    if {$::pending_text_x eq "" || $::pending_text_y eq ""} {
+        set_status "Move the pointer over the image (ghost follows), then click or Place text."
+        return
+    }
+
+    clear_text_preview
+    set id [create_annotation_text $::pending_text_x $::pending_text_y $txt]
+    if {$id ne ""} {
+        lappend ::undo_stack $id
+        set_status "Placed text (entry kept — Clear to empty it)."
+        set ::text_preview_suppressed 0
+    }
+    # Keep ::text_entry_value so the same string can be stamped again
+}
+
+proc clear_text_entry {} {
+    set ::text_entry_value ""
+    clear_text_preview
+    if {$::pending_text_x ne "" && ($::tool eq "text" || $::shape_kind eq "text")} {
+        show_text_preview $::pending_text_x $::pending_text_y
+    }
+    if {[winfo exists .style.textentry]} {
+        focus -force .style.textentry
+    }
+    set_status "Text field cleared."
+}
+
 proc set_highlight_name {name} {
     set ::highlight_name $name
     foreach {n col} $::highlight_palette {
@@ -1773,110 +1850,137 @@ proc set_highlight_name {name} {
 # ------------------------------------------------------------
 proc create_ui {} {
     wm title . "$::app(name) $::app(version)"
-    wm geometry . 640x480
+    wm minsize . 986 360
+    wm geometry . 780x560
 
-    # Toolbar
-    # Row 1: capture + file actions
+    # ------------------------------------------------------------------
+    # Row 1: capture + file
+    # ------------------------------------------------------------------
     ttk::frame .toolbar
     pack .toolbar -side top -fill x -padx 4 -pady 2
 
-    ttk::button .toolbar.capfull -text "Capture screen" \
+    ttk::button .toolbar.capfull -text "Screen" \
         -command capture_fullscreen
-    ttk::button .toolbar.capreg  -text "Capture region" \
+    ttk::button .toolbar.capreg -text "Region" \
         -command capture_region
     ttk::label .toolbar.dl -text "Delay:"
     ttk::spinbox .toolbar.delay -from 0 -to 30 -width 3 \
         -textvariable ::capture_delay
-    pack .toolbar.capfull .toolbar.capreg .toolbar.dl .toolbar.delay \
-        -side left -padx 2
-    ttk::button .toolbar.export  -text "Save PNG" \
-        -command export_png
-	.toolbar.export state disabled
+
+    ttk::button .toolbar.export -text "Save PNG" -command export_png
     ttk::menubutton .toolbar.open -text "Open with" -menu .toolbar.open.m
     menu .toolbar.open.m -tearoff 0
-    .toolbar.open state disabled
+    ttk::button .toolbar.undo -text "Undo" -command undo_last
 
-    ttk::button .toolbar.undo    -text "Undo" -command undo_last
-
-    pack .toolbar.capfull .toolbar.capreg -side left -padx 2
+    pack .toolbar.capfull .toolbar.capreg .toolbar.dl .toolbar.delay \
+        -side left -padx 2
     pack .toolbar.undo .toolbar.open .toolbar.export -side right -padx 4
 
-    rebuild_open_with_menu
+    catch {rebuild_open_with_menu}
 
-    # Row 2: drawing tools
+    # ------------------------------------------------------------------
+    # Row 2: shape, style, color, width, highlight, blur
+    # ------------------------------------------------------------------
     ttk::frame .tools
     pack .tools -side top -fill x -padx 4 -pady 2
 
     ttk::label .tools.sl -text "Shape:"
-    ttk::combobox .tools.shape -width 10 -state readonly \
+    ttk::combobox .tools.shape -width 8 -state readonly \
         -values {arrow rect oval text marker} \
         -textvariable ::shape_kind
-    bind .tools.shape <<ComboboxSelected>> apply_shape_style
+    bind .tools.shape <<ComboboxSelected>> { apply_shape_style }
 
     ttk::label .tools.yl -text "Style:"
-    ttk::combobox .tools.style -width 12 -state readonly \
+    ttk::combobox .tools.style -width 9 -state readonly \
         -values {outline filled highlight blur spotlight} \
         -textvariable ::shape_style
-    bind .tools.style <<ComboboxSelected>> apply_shape_style
+    bind .tools.style <<ComboboxSelected>> { apply_shape_style }
 
-    pack .tools.sl .tools.shape .tools.yl .tools.style -side left -padx 3
-    # Row 3: style controls
+    ttk::label .tools.cl -text "Color:"
+    ttk::entry .tools.color -textvariable ::color -width 8
+
+    ttk::label .tools.tl -text "Width:"
+    ttk::spinbox .tools.thickness -from 1 -to 20 -width 3 \
+        -textvariable ::thickness
+
+    ttk::label .tools.hl -text "Hilight:"
+    ttk::combobox .tools.hcolor -width 7 -state readonly \
+        -values {yellow green pink} -textvariable ::highlight_name
+    bind .tools.hcolor <<ComboboxSelected>> {
+        set_highlight_name $::highlight_name
+    }
+
+    ttk::label .tools.bl -text "Blur:"
+    ttk::spinbox .tools.blur -from 4 -to 48 -increment 2 -width 3 \
+        -textvariable ::blur_block
+
+    pack \
+        .tools.sl .tools.shape \
+        .tools.yl .tools.style \
+        .tools.cl .tools.color \
+        .tools.tl .tools.thickness \
+        .tools.hl .tools.hcolor \
+        .tools.bl .tools.blur \
+        -side left -padx 2
+
+    # ------------------------------------------------------------------
+    # Row 3: text + markers (Place text always visible)
+    # ------------------------------------------------------------------
     ttk::frame .style
     pack .style -side top -fill x -padx 4 -pady 2
 
-    ttk::label  .style.cl -text "Color:"
-    ttk::entry  .style.color -textvariable ::color -width 10
-    ttk::label  .style.tl -text "Line width:"
-    ttk::spinbox .style.thickness -from 1 -to 20 \
-        -textvariable ::thickness -width 4
-    ttk::label .style.hl -text "Highlight:"
-    ttk::combobox .style.hcolor -width 8 -state readonly \
-        -values {yellow green pink} -textvariable ::highlight_name
-    bind .style.hcolor <<ComboboxSelected>> {
-        set_highlight_name $::highlight_name
-    }
-    ttk::label  .style.bl -text "Blur block:"
-    ttk::spinbox .style.blur -from 4 -to 48 -increment 2 \
-        -textvariable ::blur_block -width 4
-    ttk::label  .style.tsl -text "Text size:"
-    ttk::spinbox .style.textsize -from 8 -to 72 \
-        -textvariable ::text_size -width 4
-    ttk::label  .style.tfl -text "Font:"
-    ttk::combobox .style.textfont \
-        -values [merged_text_fonts] \
-        -textvariable ::text_font -width 12
+    ttk::label .style.tfl -text "Font:"
+    ttk::combobox .style.textfont -width 14 -textvariable ::text_font
+    catch {.style.textfont configure -values [merged_text_fonts]}
+
+    ttk::label .style.tsl -text "Size:"
+    ttk::spinbox .style.textsize -from 8 -to 72 -width 3 \
+        -textvariable ::text_size
+
     ttk::label .style.tel -text "Text:"
-    ttk::entry .style.textentry -textvariable ::text_entry_value -width 32
-    ttk::button .style.textplace -text "Place text" -command place_pending_text
+    ttk::entry .style.textentry -textvariable ::text_entry_value -width 20
+    ttk::button .style.textclear -text "×" -width 2 -command clear_text_entry
+    ttk::button .style.textplace -text "Place text" \
+        -command place_pending_text
 
-    pack .style.tel .style.textentry .style.textplace -side left -padx 3
-
-    pack .style.cl .style.color .style.tl .style.thickness \
-		 .style.hl .style.hcolor .style.bl .style.blur \
-         .style.tsl .style.textsize .style.tfl .style.textfont \
-         -side left -padx 3
-    ttk::label .style.ml -text "Next #:"
-    ttk::spinbox .style.marker -from 1 -to 999 -textvariable ::marker_next -width 4
+    ttk::label .style.ml -text "Marker #:"
+    ttk::spinbox .style.marker -from 1 -to 999 -width 3 \
+        -textvariable ::marker_next
     ttk::button .style.mreset -text "Reset #" -command {
         set ::marker_next 1
         set_status "Marker counter reset to 1."
     }
-    pack .style.ml .style.marker .style.mreset -side left -padx 3
 
-    # Status
+    pack \
+        .style.tfl .style.textfont \
+        .style.tsl .style.textsize \
+        .style.tel .style.textentry .style.textclear .style.textplace \
+        .style.ml .style.marker .style.mreset \
+        -side left -padx 2
+
+    # ------------------------------------------------------------------
+    # Status + canvas
+    # ------------------------------------------------------------------
     ttk::frame .status
     ttk::label .status.l -textvariable ::status_text -anchor w
     pack .status.l -side left -padx 6 -pady 2
     pack .status -side bottom -fill x
 
-    # Canvas + scrollbars
     ttk::frame .cframe
     pack .cframe -side top -fill both -expand 1
 
-    tkp::canvas .c -background #2a2a2a -highlightthickness 0 \
-        -width 640 -height 360 \
-        -xscrollcommand [list .hx set] \
-        -yscrollcommand [list .hy set]
+    if {[catch {
+        tkp::canvas .c -background #2a2a2a -highlightthickness 0 \
+            -width 640 -height 360 \
+            -xscrollcommand [list .hx set] \
+            -yscrollcommand [list .hy set]
+    } err]} {
+        puts stderr "tkp::canvas failed ($err); using Tk canvas"
+        canvas .c -background #2a2a2a -highlightthickness 0 \
+            -width 640 -height 360 \
+            -xscrollcommand [list .hx set] \
+            -yscrollcommand [list .hy set]
+    }
 
     ttk::scrollbar .hx -orient horizontal -command [list .c xview]
     ttk::scrollbar .hy -orient vertical   -command [list .c yview]
@@ -1887,19 +1991,24 @@ proc create_ui {} {
     grid rowconfigure    .cframe 0 -weight 1
     grid columnconfigure .cframe 0 -weight 1
 
-    refresh_checker
-    bind .c <Configure> { refresh_checker }
+    catch {refresh_checker}
+    bind .c <Configure> { catch {refresh_checker} }
 
-    apply_shape_style
-    update_capture_sensitive_ui
+    catch {apply_shape_style}
+    catch {update_capture_sensitive_ui}
+    catch {update_export_state}
+    catch {update_open_with_state}
 
-    # Ensure a usable window (avoid ~200x200 default)
-    wm geometry . 720x520
+    wm geometry . 986x560
     update idletasks
 
-    # Bindings
     bind .c <ButtonPress-1>   { start_draw %x %y }
     bind .c <B1-Motion>       { motion_draw %x %y %s }
+	bind .c <Motion> {
+   		 if {$::tool eq "text" || $::shape_kind eq "text"} {
+   	     motion_draw %x %y %s
+   		 }
+	}
     bind .c <ButtonRelease-1> { end_draw %x %y %s }
 
     bind . <Key-a> { set_tool arrow }
@@ -1909,22 +2018,33 @@ proc create_ui {} {
     bind . <Key-m> { set_tool marker }
     bind . <Control-z> undo_last
     bind . <Control-s> {
-    	if {[have_capture]} {
-       	 export_png
-    	} else {
-       		 set_status "Capture the screen or a region before saving."
-    	}
-	}
+        if {[have_capture]} {
+            export_png
+        } else {
+            set_status "Capture the screen or a region before saving."
+        }
+    }
     bind . <Escape> {
         set ::drawing 0
-        catch { .c delete $::temp_item }
+        catch {.c delete temp}
+        set ::temp_item ""
+        cancel_text_preview
+    }
+    bind .c <Escape> {
+        cancel_text_preview
+    }
+    bind .style.textentry <Escape> {
+        cancel_text_preview
+        break
+    }
+    bind .style.textentry <KeyRelease> {
+        set ::text_preview_suppressed 0
+        if {($::tool eq "text" || $::shape_kind eq "text") &&
+            $::pending_text_x ne ""} {
+            show_text_preview $::pending_text_x $::pending_text_y
+        }
     }
     bind .style.textentry <Return> { place_pending_text }
-	bind .style.textentry <KeyRelease> {
-   		 if {$::tool eq "text" && $::pending_text_x ne ""} {
-   		     show_text_preview $::pending_text_x $::pending_text_y
-   		 }
-	}
 }
 proc effective_tool {} {
     switch -exact -- $::shape_kind {
@@ -1957,22 +2077,31 @@ proc effective_tool {} {
 
 proc apply_shape_style {} {
     set ::tool [effective_tool]
-    enforce_thickness_limits
-    if {$::tool ne "text"} {
-        clear_text_preview
+    catch {enforce_thickness_limits}
+
+    if {$::tool eq "text"} {
+        set ::text_preview_suppressed 0
+    } else {
+        catch {clear_text_preview}
+        # optional: leave suppressed alone, or force off ghost when leaving text
+        set ::text_preview_suppressed 1
     }
+
     update_style_controls_state
     puts "Tool → $::tool  (shape=$::shape_kind style=$::shape_style)"
 }
 
 proc update_style_controls_state {} {
-    # Style menu only for rect/oval
     set styleState disabled
     if {[have_capture] && $::shape_kind in {rect oval}} {
         set styleState normal
     }
     if {[winfo exists .tools.style]} {
-        .tools.style state [expr {$styleState eq "normal" ? "!disabled" : "disabled"}]
+        if {$styleState eq "normal"} {
+            .tools.style state !disabled
+        } else {
+            .tools.style state disabled
+        }
     }
 }
 
@@ -1984,33 +2113,60 @@ proc set_tool {t} {
         rect - frect - hrect - brect - srect {
             set ::shape_kind rect
             switch -exact -- $t {
-                rect  { set ::shape_style outline }
                 frect { set ::shape_style filled }
                 hrect { set ::shape_style highlight }
                 brect { set ::shape_style blur }
                 srect { set ::shape_style spotlight }
+                default { set ::shape_style outline }
             }
         }
         oval - foval - hoval - boval - soval {
             set ::shape_kind oval
             switch -exact -- $t {
-                oval  { set ::shape_style outline }
                 foval { set ::shape_style filled }
                 hoval { set ::shape_style highlight }
                 boval { set ::shape_style blur }
                 soval { set ::shape_style spotlight }
+                default { set ::shape_style outline }
             }
         }
-        default {
-            set ::shape_kind arrow
-        }
+        default { set ::shape_kind arrow }
     }
     apply_shape_style
-    if {$t ne "text"} {
-        clear_text_preview
+}
+
+proc update_capture_sensitive_ui {} {
+    set on [have_capture]
+    set st [expr {$on ? "!disabled" : "disabled"}]
+
+    foreach w {
+        .toolbar.export .toolbar.undo
+        .tools.shape .tools.style
+        .tools.color .tools.thickness .tools.hcolor .tools.blur
+        .style.textsize .style.textfont .style.textentry .style.textclear .style.textplace
+        .style.marker .style.mreset
+    } {
+        if {[winfo exists $w]} {
+            catch {$w state $st}
+        }
     }
-    puts "Tool → $t"
-	enforce_thickness_limits
+
+    if {[winfo exists .toolbar.open]} {
+        if {$on && [info exists ::last_export_path] &&
+            $::last_export_path ne "" &&
+            [file readable $::last_export_path]} {
+            .toolbar.open state !disabled
+        } else {
+            .toolbar.open state disabled
+        }
+    }
+
+    foreach w {.toolbar.capfull .toolbar.capreg .toolbar.delay} {
+        if {[winfo exists $w]} {
+            catch {$w state !disabled}
+        }
+    }
+    update_style_controls_state
 }
 
 proc enforce_thickness_limits {} {
@@ -2018,32 +2174,10 @@ proc enforce_thickness_limits {} {
         if {$::thickness < 3} {
             set ::thickness 3
         }
-        # Optional: also raise the spinbox minimum while arrow is active
-        catch { .toolbar.thickness configure -from 3 }
+        catch { .tools.thickness configure -from 3 }
     } else {
-        # Other tools may go down to 1
-        catch { .toolbar.thickness configure -from 1 }
+        catch { .tools.thickness configure -from 1 }
     }
-}
-
-proc place_pending_text {} {
-	clear_text_preview
-    set txt [string trim $::text_entry_value]
-    if {$txt eq ""} { return }
-    if {$::pending_text_x eq "" || $::pending_text_y eq ""} {
-        tk_messageBox -icon info -title "Text" \
-            -message "Click on the image first to choose where the text goes."
-        return
-    }
-
-    set id [create_annotation_text $::pending_text_x $::pending_text_y $txt]
-    if {$id ne ""} {
-        lappend ::undo_stack $id
-    }
-
-    set ::text_entry_value ""
-    # Keep position so the user can place another string nearby, or clear:
-    # set ::pending_text_x {}; set ::pending_text_y {}
 }
 
 # ------------------------------------------------------------
@@ -2197,7 +2331,6 @@ proc load_image_file {path} {
     update_capture_sensitive_ui
 }
 proc fit_window_to_image {} {
-#---
     if {![info exists ::img_width] || $::img_width < 1} return
     if {![winfo exists .c]} return
 
@@ -2267,7 +2400,6 @@ proc fit_window_to_image {} {
     set gh [expr {$ch + $chrome + $sbh}]
     wm geometry . ${gw}x${gh}
     update idletasks
-#---
 }
 proc load_test_image {} {
     set w $::img_width
@@ -2327,16 +2459,20 @@ proc draw_arrowhead_item {x2 y2 x1 y1} {
 }
 
 proc start_draw {x y} {
+    set cx [canvas_x $x]
+    set cy [canvas_y $y]
     if {$::tool eq "marker"} {
         place_numbered_marker [canvas_x $x] [canvas_y $y]
         return
     }
-    if {$::tool eq "text"} {
-        set ::pending_text_x [canvas_x $x]
-        set ::pending_text_y [canvas_y $y]
-        show_text_preview $::pending_text_x $::pending_text_y
-        focus .style.textentry
-        catch {.style.textentry selection range 0 end}
+    if {$::tool eq "text" || $::shape_kind eq "text"} {
+        set ::text_preview_suppressed 0
+        show_text_preview $cx $cy
+        if {[string trim $::text_entry_value] ne ""} {
+            place_pending_text
+        } else {
+            set_status "Ghost follows the pointer. Type text, then click or Place text."
+        }
         return
     }
     set ::drawing 1
@@ -2358,10 +2494,16 @@ proc ellipse_path {x1 y1 x2 y2} {
 }
 
 proc motion_draw {x y {state 0}} {
-    if {!$::drawing} return
-
     set cx [canvas_x $x]
     set cy [canvas_y $y]
+
+    # Text ghost follows the pointer even when not "drawing"
+    if {$::tool eq "text" || $::shape_kind eq "text"} {
+        show_text_preview $cx $cy
+        return
+    }
+
+    if {!$::drawing} return
 
     # Bit 0x0001 is Shift on X11 for Tk event state
     set shift [expr {($state & 0x0001) != 0}]
@@ -2749,8 +2891,8 @@ proc export_png_fallback {filename} {
 
     image delete $out
 }
-
 proc export_png {{filename ""}} {
+    clear_text_preview
     puts "=== export_png called ==="
 
     if {![have_capture]} {
@@ -2781,13 +2923,7 @@ proc export_png {{filename ""}} {
         append filename ".png"
     }
 
-    if {![info exists ::img_width] || $::img_width < 1} {
-        set msg "No image loaded to export."
-        puts $msg
-        tk_messageBox -icon error -title "Export failed" -message $msg
-        return
-    }
-    if {![have_capture]} {
+    if {![info exists ::img_width] || $::img_width < 1 || ![have_capture]} {
         set msg "Nothing to export. Capture the screen or a region first."
         puts $msg
         tk_messageBox -icon info -title "Export" -message $msg
@@ -2802,27 +2938,19 @@ proc export_png {{filename ""}} {
     .c xview moveto 0
     .c yview moveto 0
 
-    # Remember widget size; expand canvas to full image for a complete grab
     set old_cw [.c cget -width]
     set old_ch [.c cget -height]
     set oldgeom [wm geometry .]
 
-    # Hide scrollbars so they do not steal height/width
     grid remove .hx
     grid remove .hy
-
     .c configure -width $w -height $h
 
-    # Toolbar is packed above .cframe; give the window enough height
     set tbh 0
-    if {[winfo exists .toolbar]} {
-        set tbh [winfo reqheight .toolbar]
-    }
-    if {[winfo exists .tools]} {
-        set tbh [expr {$tbh + [winfo reqheight .tools]}]
-    }
-    if {[winfo exists .style]} {
-        set tbh [expr {$tbh + [winfo reqheight .style]}]
+    foreach fr {.toolbar .tools .style .status} {
+        if {[winfo exists $fr]} {
+            incr tbh [winfo reqheight $fr]
+        }
     }
     if {$tbh < 40} { set tbh 80 }
 
@@ -2831,47 +2959,72 @@ proc export_png {{filename ""}} {
     set gw [expr {min($w + 16, $sw - 10)}]
     set gh [expr {min($h + $tbh + 16, $sh - 10)}]
     wm geometry . ${gw}x${gh}
+    raise .
+    focus -force .
     update idletasks
     update
-    after 8 {set ::_bt_grab_ready 1}
+    after 50 {set ::_bt_grab_ready 1}
     vwait ::_bt_grab_ready
 
     set cfgdir [config_dir]
     file mkdir $cfgdir
     set tmp [file join $cfgdir export-grab.png]
+    set tmpxwd [file join $cfgdir export-grab.xwd]
     catch {file delete -force $tmp}
+    catch {file delete -force $tmpxwd}
 
     set winId [winfo id .c]
+    set rx [winfo rootx .c]
+    set ry [winfo rooty .c]
     set grabbed 0
+    set how ""
 
-    if {[catch {exec import -window $winId $tmp} err1] == 0 && [file exists $tmp]} {
-        # Crop to exact image size from top-left of canvas widget
+    # --- 1) ImageMagick import (only if X11 delegate exists) ---
+    if {!$grabbed && [bt_have import]} {
         if {[catch {
-            exec magick $tmp -crop ${w}x${h}+0+0 +repage $filename
-        } errC] == 0 && [file exists $filename]} {
-            puts "SUCCESS (import+magick crop ${w}x${h}): wrote $filename"
-            set grabbed 1
-        } else {
-            puts "crop failed: $errC"
-            # If grab was already exact size, keep it
+            exec -ignorestderr import -window $winId $tmp 2>/dev/null
+        } err1] == 0 && [file exists $tmp] && [file size $tmp] >= 32} {
             if {[catch {
-                set probe [image create photo -file $tmp]
-                set pw [$probe cget -width]
-                set ph [$probe cget -height]
-                image delete $probe
-                if {$pw == $w && $ph == $h} {
-                    file copy -force $tmp $filename
-                    set grabbed 1
-                    puts "SUCCESS (import exact ${w}x${h}): wrote $filename"
-                }
-            }]} {
-                # ignore
+                exec -ignorestderr magick $tmp -crop ${w}x${h}+0+0 +repage $filename 2>/dev/null
+            }] == 0 && [file exists $filename] && [file size $filename] >= 32} {
+                set grabbed 1
+                set how "import+magick crop"
+            } else {
+                puts "import: window grab OK but crop failed"
             }
+        } else {
+            # Do not print $err1 — ImageMagick often dumps full --help text here
+            puts "import -window skipped/failed (often no X11 delegate)"
         }
-        catch {file delete -force $tmp}
-    } else {
-        puts "import failed: $err1"
     }
+
+    # --- 2) xwd of canvas + magick (no ImageMagick X11 delegate required) ---
+    if {!$grabbed && [bt_have xwd] && [bt_have magick]} {
+        if {[catch {
+            exec -ignorestderr xwd -id $winId -out $tmpxwd 2>/dev/null
+            exec -ignorestderr magick $tmpxwd -crop ${w}x${h}+0+0 +repage $filename 2>/dev/null
+        } errX] == 0 && [file exists $filename] && [file size $filename] >= 32} {
+            set grabbed 1
+            set how "xwd+magick"
+        } else {
+            puts "xwd/magick failed (no XWD decoder or grab error)"
+        }
+    }
+    # --- 3) scrot full screen + crop by canvas rootx/rooty ---
+    if {!$grabbed && [bt_have scrot] && [bt_have magick]} {
+        if {[catch {
+            exec -ignorestderr scrot -o $tmp
+            exec -ignorestderr magick $tmp -crop ${w}x${h}+${rx}+${ry} +repage $filename
+        } errS] == 0 && [file exists $filename] && [file size $filename] >= 32} {
+            set grabbed 1
+            set how "scrot+magick crop ${w}x${h}+${rx}+${ry}"
+        } else {
+            puts "scrot/magick crop failed: $errS"
+        }
+    }
+
+    catch {file delete -force $tmp}
+    catch {file delete -force $tmpxwd}
 
     # Restore UI
     .c configure -width $old_cw -height $old_ch
@@ -2881,13 +3034,15 @@ proc export_png {{filename ""}} {
     update idletasks
 
     if {$grabbed} {
+        puts "SUCCESS ($how): wrote $filename"
         mark_export_done $filename
+        set_status "Saved $filename"
         tk_messageBox -icon info -title "Exported" \
             -message "Saved to:\n$filename"
         return
     }
 
-    puts "Falling back to pure-Tk export..."
+    puts "Falling back to pure-Tk export (tkpath types incomplete)..."
     export_png_fallback $filename
 }
 proc have_capture {} {
