@@ -691,7 +691,7 @@ proc bt_tool_version {name} {
         xrectsel {
             # No --version; -h dumps a long usage page — do not run it for the banner.
             return "gvalkov xrectsel (bundled or PATH)"
-            }
+            
             if {![catch {exec -ignorestderr $p --version} out]} {
                 return [string trim [lindex [split $out \n] 0]]
             }
