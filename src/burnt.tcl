@@ -63,6 +63,10 @@ set ::status_text "Ready."
 set ::marker_next 1
 set ::marker_radius_pad 1.15
 
+set ::marker_border       1          ;# 0 = off, 1 = on
+set ::marker_border_color "#000000"  ;# ring color; empty = auto contrast
+set ::marker_border_width 2          ;# stroke width in canvas units
+
 set ::checker_tile ""     ;# small photo
 set ::checker_bg   ""     ;# full-size (or viewport-size) photo
 set ::checker_cell 16
@@ -768,10 +772,8 @@ proc bt_tool_version {name} {
             }
         }
         import {
-            if {![catch {exec -ignorestderr $p -version} out]} {
-                return [string trim [lindex [split $out \n] 0]]
-            }
-            # often a symlink script; try magick
+            # Never exec "import" for version — FreeBSD IM may print
+            # "delegate library support not built-in (X11)" even for -version.
             return [bt_tool_version magick]
         }
         xwd {
@@ -1314,6 +1316,19 @@ proc config_set_key {key val} {
         marker_radius_pad {
             if {[string is double -strict $val] && $val >= 1.0 && $val <= 3.0} {
                 set ::marker_radius_pad $val
+            }
+        }
+        marker_border {
+            if {$val in {0 1 yes no true false on off}} {
+                set ::marker_border [expr {$val in {1 yes true on}}]
+            }
+        }
+        marker_border_color {
+            if {$val ne ""} { set ::marker_border_color $val }
+        }
+        marker_border_width {
+            if {[string is integer -strict $val] && $val >= 1 && $val <= 8} {
+                set ::marker_border_width $val
             }
         }
         capture_max_width {
@@ -2835,6 +2850,19 @@ proc circle_coords {cx cy rad {n 0}} {
     return $pts
 }
 
+proc marker_ring_color {fill} {
+    if {[info exists ::marker_border_color] && $::marker_border_color ne ""} {
+        return $::marker_border_color
+    }
+    # Auto: dark ring on light fill, light ring on dark fill
+    if {[regexp -nocase {^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$} $fill -> rh gh bh]} {
+        set r [expr {0x$rh}]; set g [expr {0x$gh}]; set b [expr {0x$bh}]
+        set y [expr {0.299*$r + 0.587*$g + 0.114*$b}]
+        if {$y > 140} { return "#000000" }
+        return "#ffffff"
+    }
+    return "#000000"
+}
 proc place_numbered_marker {x y} {
     set n $::marker_next
     set label [format "%d" $n]
@@ -2842,15 +2870,25 @@ proc place_numbered_marker {x y} {
 
     set tw [font measure $fnt $label]
     set th [font metrics $fnt -linespace]
-    # Slightly roomy so 1–2 digits stay inside for varied fonts
     set rad [expr {
         max(14.0, 0.5 * hypot($tw, $th) * 1.35 + max(2.0, $::thickness) + 3.0)
     }]
 
+    set fill $::color
+    set ringCol $fill
+    set ringW 1
+    if {[info exists ::marker_border] && $::marker_border} {
+        set ringCol [marker_ring_color $fill]
+        set ringW $::marker_border_width
+        if {$ringW < 1} { set ringW 2 }
+        # Room for the stroke so digits stay inside
+        set rad [expr {$rad + $ringW}]
+    }
+
     set circ [.c create polyline [circle_coords $x $y $rad] \
-        -fill $::color \
-        -stroke $::color \
-        -strokewidth 1 \
+        -fill $fill \
+        -stroke $ringCol \
+        -strokewidth $ringW \
         -tags [list annotation marker]]
 
     set tid [.c create text $x $y \
@@ -2861,19 +2899,18 @@ proc place_numbered_marker {x y} {
         -tags [list annotation marker]]
     .c raise $tid
 
-    # If text still sticks out, grow disk once from real bbox
     set bb [.c bbox $tid]
     if {$bb ne ""} {
-        set halfw [expr {([lindex $bb 2] - [lindex $bb 0]) / 2.0 + 4.0}]
-        set halfh [expr {([lindex $bb 3] - [lindex $bb 1]) / 2.0 + 4.0}]
-        set need [expr {max($halfw, $halfh)}]
-        if {$need > $rad} {
+        set halfw [expr {([lindex $bb 2] - [lindex $bb 0]) / 2.0 + 4.0 + $ringW}]
+        set halfh [expr {([lindex $bb 3] - [lindex $bb 1]) / 2.0 + 4.0 + $ringW}]
+        set need [expr {max($halfw, $halfh, $rad)}]
+        if {$need > $rad + 0.5} {
             set rad $need
             .c delete $circ
             set circ [.c create polyline [circle_coords $x $y $rad] \
-                -fill $::color \
-                -stroke $::color \
-                -strokewidth 1 \
+                -fill $fill \
+                -stroke $ringCol \
+                -strokewidth $ringW \
                 -tags [list annotation marker]]
             .c raise $tid
         }
@@ -2884,7 +2921,6 @@ proc place_numbered_marker {x y} {
     set_status "Placed marker $label. Next: $::marker_next"
     return [list $circ $tid]
 }
-
 
 # ------------------------------------------------------------
 # PNG Export with annotation rendering
