@@ -1917,6 +1917,9 @@ proc set_highlight_name {name} {
 proc create_ui {} {
     wm title . "$::app(name) $::app(version)"
     wm minsize . 986 360
+    if {$::bt(autograb) ne ""} {
+        wm withdraw .
+    }
     wm geometry . 780x560
 
     # ------------------------------------------------------------------
@@ -3301,19 +3304,31 @@ if {$::bt(sample)} {
     }
 }
 
-# One-shot grab for FVWM / CLI (UI must exist first)
+# One-shot grab for FVWM / CLI — keep main window off-screen until load finishes
 if {$::bt(autograb) eq "region"} {
     after idle {
-        after 200 {
+        after 50 {
+            # Withdraw before any geometry tool / grab so the BT window is not in the shot
+            catch {wm withdraw .}
+            update
             bt_log "autograb: region"
             capture_region
+            # capture_region should load the image; then show the UI
+            catch {wm deiconify .}
+            catch {raise .}
+            catch {focus -force .}
         }
     }
 } elseif {$::bt(autograb) eq "fullscreen"} {
     after idle {
-        after 200 {
+        after 50 {
+            catch {wm withdraw .}
+            update
             bt_log "autograb: fullscreen"
             capture_fullscreen
+            catch {wm deiconify .}
+            catch {raise .}
+            catch {focus -force .}
         }
     }
 }
