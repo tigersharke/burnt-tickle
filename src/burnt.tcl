@@ -2850,6 +2850,25 @@ proc circle_coords {cx cy rad {n 0}} {
     return $pts
 }
 
+proc marker_fill_luminance {fill} {
+    if {[regexp -nocase {^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$} $fill -> rh gh bh]} {
+        set r [expr {0x$rh}]
+        set g [expr {0x$gh}]
+        set b [expr {0x$bh}]
+        # Rec. 601 luma
+        return [expr {0.299*$r + 0.587*$g + 0.114*$b}]
+    }
+    return 128.0
+}
+
+proc marker_label_color {fill} {
+    # Threshold ~150: yellow/orange/light green → black text; deep red/blue → white
+    if {[marker_fill_luminance $fill] > 150} {
+        return "#000000"
+    }
+    return "#ffffff"
+}
+
 proc marker_ring_color {fill} {
     if {[info exists ::marker_border_color] && $::marker_border_color ne ""} {
         return $::marker_border_color
@@ -2891,9 +2910,10 @@ proc place_numbered_marker {x y} {
         -strokewidth $ringW \
         -tags [list annotation marker]]
 
+    set labCol [marker_label_color $fill]
     set tid [.c create text $x $y \
         -text $label \
-        -fill "#ffffff" \
+        -fill $labCol \
         -anchor center \
         -font $fnt \
         -tags [list annotation marker]]
