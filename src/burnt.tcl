@@ -134,10 +134,35 @@ set ::highlight_palette {
 }
 set ::highlight_name yellow
 
+set ::text_entry_max 2000
+
 
 # ------------------------------------------------------------
 # Utility
 # ------------------------------------------------------------
+proc bt_tool_hotkey {key} {
+    # Do not steal keys while typing or editing a spinbox/entry
+    set w [focus]
+    if {$w ne ""} {
+        set cls ""
+        catch {set cls [winfo class $w]}
+        if {$cls in {Entry TEntry Spinbox TSpinbox Text}} {
+            return
+        }
+        # Also: any widget under the text row that is an entry
+        if {[string match ".style.textentry*" $w]} {
+            return
+        }
+    }
+    switch -exact -- $key {
+        a { set_tool arrow }
+        r { set_tool rect }
+        o { set_tool oval }
+        t { set_tool text }
+        m { set_tool marker }
+    }
+}
+
 # --- logging / argv / testing ---
 # bt_log, parse_argv, test_* here
 
@@ -363,6 +388,8 @@ proc apply_spotlight_rect {xa ya xb yb} {
 }
 
 proc apply_pixelate_outside_rect {x1 y1 x2 y2} {
+    catch {sanitize_thickness}
+    catch {sanitize_color}
     set base [get_base_photo]
     if {$base eq ""} return
     # undo already pushed by caller
@@ -1869,6 +1896,8 @@ proc show_text_preview {x y} {
 }
 
 proc place_pending_text {} {
+    catch {sanitize_text_size}
+    catch {sanitize_color}
     if {$::shape_kind ne "text" && $::tool ne "text"} {
         set ::shape_kind text
         apply_shape_style
@@ -1876,7 +1905,7 @@ proc place_pending_text {} {
             focus -force .tools.shape
             catch {.tools.shape selection range 0 end}
         }
-        set_status "Switched Shape to text. Move over the image, then click or Place text."
+        set_status "Switched Shape to text. Move over the image, then click to place."
         return
     }
 
@@ -1889,7 +1918,7 @@ proc place_pending_text {} {
         return
     }
     if {$::pending_text_x eq "" || $::pending_text_y eq ""} {
-        set_status "Move the pointer over the image (ghost follows), then click or Place text."
+        set_status "Move the pointer over the image (ghost follows), then click to place."
         return
     }
 
@@ -1924,6 +1953,174 @@ proc set_highlight_name {name} {
             bt_log "highlight color -> $name $col"
             return
         }
+    }
+}
+# Last-known-good snapshots (filled at startup and after each successful sanitize)
+set ::ui_ok(color)           "#ff3333"
+set ::ui_ok(thickness)       3
+set ::ui_ok(text_size)       14
+set ::ui_ok(blur_block)      12
+set ::ui_ok(marker_next)     1
+set ::ui_ok(capture_delay)   0
+set ::ui_ok(spotlight_sigma) 8
+
+proc ui_parse_color {s} {
+    set s [string trim $s]
+    if {$s eq ""} { return "" }
+    # #rgb #rrggbb #rrggbbaa
+    if {[regexp -nocase {^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$} $s]} {
+        return $s
+    }
+    # named colors Tk knows (optional; ignore unknowns)
+    if {![catch {winfo rgb . $s}]} {
+        return $s
+    }
+    return ""
+}
+
+proc ui_parse_int {s min max} {
+    set s [string trim $s]
+    if {$s eq ""} { return "" }
+    # Accept 010, +3, etc.; always decimal
+    set n 0
+    if {[scan $s "%d" n] != 1} { return "" }
+    # Reject leftover junk after the number (e.g. 12x)
+    if {![regexp {^[+-]?[0-9]+$} $s]} { return "" }
+    if {$n < $min || $n > $max} { return "" }
+    return $n
+}
+proc sanitize_text_entry {} {
+    if {![info exists ::text_entry_value]} return
+    set max 2000
+    if {[info exists ::text_entry_max] &&
+        [string is integer -strict $::text_entry_max] &&
+        $::text_entry_max >= 32} {
+        set max $::text_entry_max
+    }
+    set s $::text_entry_value
+    if {[string length $s] <= $max} return
+    set ::text_entry_value [string range $s 0 [expr {$max - 1}]]
+    set_status "Text truncated to $max characters."
+}
+
+proc sanitize_color {} {
+    set ok [ui_parse_color $::color]
+    if {$ok ne ""} {
+        set ::color $ok
+        set ::ui_ok(color) $ok
+        return
+    }
+    set ::color $::ui_ok(color)
+    set_status "Color ignored (use #rgb / #rrggbb or a known name)."
+}
+
+proc sanitize_thickness {} {
+    set lo 1
+    set hi 40
+    if {$::tool eq "arrow"} { set lo 3 }
+    set ok [ui_parse_int $::thickness $lo $hi]
+    if {$ok ne ""} {
+        set ::thickness $ok
+        set ::ui_ok(thickness) $ok
+        catch {enforce_thickness_limits}
+        return
+    }
+    set ::thickness $::ui_ok(thickness)
+    catch {enforce_thickness_limits}
+    set_status "Width ignored (need integer $lo–$hi)."
+}
+
+proc sanitize_text_size {} {
+    set ok [ui_parse_int $::text_size 6 128]
+    if {$ok ne ""} {
+        set ::text_size $ok
+        set ::ui_ok(text_size) $ok
+    } else {
+        set ::text_size $::ui_ok(text_size)
+        set_status "Font size ignored (need integer 6–128)."
+    }
+    # Keep ghost in sync with a valid size
+    if {($::tool eq "text" || $::shape_kind eq "text") &&
+        $::pending_text_x ne "" && !$::text_preview_suppressed} {
+        catch {show_text_preview $::pending_text_x $::pending_text_y}
+    }
+}
+
+proc sanitize_blur_block {} {
+    set ok [ui_parse_int $::blur_block 4 64]
+    if {$ok ne ""} {
+        set ::blur_block $ok
+        set ::ui_ok(blur_block) $ok
+        return
+    }
+    set ::blur_block $::ui_ok(blur_block)
+    set_status "Blur ignored (need integer 4–64)."
+}
+
+proc sanitize_marker_next {} {
+    set ok [ui_parse_int $::marker_next 1 9999]
+    if {$ok ne ""} {
+        set ::marker_next $ok
+        set ::ui_ok(marker_next) $ok
+        return
+    }
+    set ::marker_next $::ui_ok(marker_next)
+    set_status "Marker # ignored (need integer 1–9999)."
+}
+
+proc sanitize_capture_delay {} {
+    set ok [ui_parse_int $::capture_delay 0 30]
+    if {$ok ne ""} {
+        set ::capture_delay $ok
+        set ::ui_ok(capture_delay) $ok
+        return
+    }
+    if {![info exists ::ui_ok(capture_delay)]} {
+        set ::ui_ok(capture_delay) 0
+    }
+    set ::capture_delay $::ui_ok(capture_delay)
+    set_status "Delay ignored (need integer 0–30)."
+}
+
+proc ui_bind_sanitize {w cmd} {
+    if {![winfo exists $w]} return
+    bind $w <FocusOut> +$cmd
+    bind $w <Return>   +$cmd
+}
+
+proc install_entry_guards {} {
+    # Seed last-good from current globals
+    foreach {k v} {
+        color color thickness thickness text_size text_size
+        blur_block blur_block marker_next marker_next
+    } {
+        if {[info exists ::$v]} {
+            set ::ui_ok($k) [set ::$v]
+        }
+    }
+    if {[info exists ::capture_delay]} {
+        set ::ui_ok(capture_delay) $::capture_delay
+    }
+
+    ui_bind_sanitize .tools.color        sanitize_color
+    ui_bind_sanitize .tools.thickness    sanitize_thickness
+    ui_bind_sanitize .tools.blur         sanitize_blur_block
+    ui_bind_sanitize .style.textsize     sanitize_text_size
+    if {[winfo exists .style.textsize]} {
+        # Arrow clicks and typing both end up changing the variable
+        bind .style.textsize <KeyRelease> {+ sanitize_text_size}
+        bind .style.textsize <ButtonRelease-1> {+ sanitize_text_size}
+        # ttk::spinbox often fires this when the value settles
+        catch {
+            .style.textsize configure -command { sanitize_text_size }
+        }
+    }
+    ui_bind_sanitize .style.marker       sanitize_marker_next
+    ui_bind_sanitize .toolbar.delay      sanitize_capture_delay
+    ui_bind_sanitize .style.textentry sanitize_text_entry
+    # Soft cap while typing (optional but helpful)
+    if {[winfo exists .style.textentry]} {
+        bind .style.textentry <KeyRelease> {+ sanitize_text_entry}
     }
 }
 # ------------------------------------------------------------
@@ -2008,7 +2205,7 @@ proc create_ui {} {
         -side left -padx 2
 
     # ------------------------------------------------------------------
-    # Row 3: text + markers (Place text always visible)
+    # Row 3: text + markers
     # ------------------------------------------------------------------
     ttk::frame .style
     pack .style -side top -fill x -padx 4 -pady 2
@@ -2024,8 +2221,6 @@ proc create_ui {} {
     ttk::label .style.tel -text "Text:"
     ttk::entry .style.textentry -textvariable ::text_entry_value -width 20
     ttk::button .style.textclear -text "×" -width 2 -command clear_text_entry
-    ttk::button .style.textplace -text "Place text" \
-        -command place_pending_text
 
     ttk::label .style.ml -text "Marker #:"
     ttk::spinbox .style.marker -from 1 -to 999 -width 3 \
@@ -2038,7 +2233,7 @@ proc create_ui {} {
     pack \
         .style.tfl .style.textfont \
         .style.tsl .style.textsize \
-        .style.tel .style.textentry .style.textclear .style.textplace \
+        .style.tel .style.textentry .style.textclear \
         .style.ml .style.marker .style.mreset \
         -side left -padx 2
 
@@ -2095,11 +2290,12 @@ proc create_ui {} {
 	}
     bind .c <ButtonRelease-1> { end_draw %x %y %s }
 
-    bind . <Key-a> { set_tool arrow }
-    bind . <Key-r> { set_tool rect }
-    bind . <Key-o> { set_tool oval }
-    bind . <Key-t> { set_tool text }
-    bind . <Key-m> { set_tool marker }
+	bind . <Key-a> { bt_tool_hotkey a }
+	bind . <Key-r> { bt_tool_hotkey r }
+	bind . <Key-o> { bt_tool_hotkey o }
+	bind . <Key-t> { bt_tool_hotkey t }
+	bind . <Key-m> { bt_tool_hotkey m }
+
     bind . <Control-z> undo_last
     bind . <Control-s> {
         if {[have_capture]} {
@@ -2129,6 +2325,7 @@ proc create_ui {} {
         }
     }
     bind .style.textentry <Return> { place_pending_text }
+    install_entry_guards
 }
 proc effective_tool {} {
     switch -exact -- $::shape_kind {
@@ -2227,7 +2424,7 @@ proc update_capture_sensitive_ui {} {
         .toolbar.export .toolbar.undo
         .tools.shape .tools.style
         .tools.color .tools.thickness .tools.hcolor .tools.blur
-        .style.textsize .style.textfont .style.textentry .style.textclear .style.textplace
+        .style.textsize .style.textfont .style.textentry .style.textclear
         .style.marker .style.mreset
     } {
         if {[winfo exists $w]} {
@@ -2543,6 +2740,8 @@ proc draw_arrowhead_item {x2 y2 x1 y1} {
 }
 
 proc start_draw {x y} {
+    catch {sanitize_thickness}
+    catch {sanitize_color}
     set cx [canvas_x $x]
     set cy [canvas_y $y]
     if {$::tool eq "marker"} {
@@ -2555,7 +2754,7 @@ proc start_draw {x y} {
         if {[string trim $::text_entry_value] ne ""} {
             place_pending_text
         } else {
-            set_status "Ghost follows the pointer. Type text, then click or Place text."
+            set_status "Ghost follows the pointer. Type text, then click to place."
         }
         return
     }
@@ -2836,9 +3035,9 @@ proc marker_font {} {
 proc circle_coords {cx cy rad {n 0}} {
     if {$rad < 1.0} { set rad 1.0 }
     if {$n <= 0} {
-        # More segments for small circles so they do not look faceted
-        set n [expr {max(64, int(ceil($rad * 6.0)))}]
-        if {$n > 128} { set n 128 }
+        # ~8–10 samples per radius unit; higher cap for large markers / thick rings
+        set n [expr {max(96, int(ceil($rad * 10.0)))}]
+        if {$n > 256} { set n 256 }
     }
     set pts {}
     for {set i 0} {$i <= $n} {incr i} {
@@ -2849,20 +3048,21 @@ proc circle_coords {cx cy rad {n 0}} {
     }
     return $pts
 }
-
 proc marker_fill_luminance {fill} {
-    if {[regexp -nocase {^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$} $fill -> rh gh bh]} {
-        set r [expr {0x$rh}]
-        set g [expr {0x$gh}]
-        set b [expr {0x$bh}]
-        # Rec. 601 luma
-        return [expr {0.299*$r + 0.587*$g + 0.114*$b}]
+    set fill [string trim $fill]
+    if {![regexp -nocase {^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$} $fill -> rh gh bh]} {
+        return 128.0
     }
-    return 128.0
+    set r 0
+    set g 0
+    set b 0
+    scan $rh %x r
+    scan $gh %x g
+    scan $bh %x b
+    return [expr {0.299 * $r + 0.587 * $g + 0.114 * $b}]
 }
 
 proc marker_label_color {fill} {
-    # Threshold ~150: yellow/orange/light green → black text; deep red/blue → white
     if {[marker_fill_luminance $fill] > 150} {
         return "#000000"
     }
@@ -2873,16 +3073,15 @@ proc marker_ring_color {fill} {
     if {[info exists ::marker_border_color] && $::marker_border_color ne ""} {
         return $::marker_border_color
     }
-    # Auto: dark ring on light fill, light ring on dark fill
-    if {[regexp -nocase {^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$} $fill -> rh gh bh]} {
-        set r [expr {0x$rh}]; set g [expr {0x$gh}]; set b [expr {0x$bh}]
-        set y [expr {0.299*$r + 0.587*$g + 0.114*$b}]
-        if {$y > 140} { return "#000000" }
+    # Ring opposite the label for clear edge
+    if {[marker_label_color $fill] eq "#000000"} {
         return "#ffffff"
     }
     return "#000000"
 }
 proc place_numbered_marker {x y} {
+    catch {sanitize_thickness}
+    catch {sanitize_color}
     set n $::marker_next
     set label [format "%d" $n]
     set fnt [marker_font]
