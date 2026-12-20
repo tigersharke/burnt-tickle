@@ -87,6 +87,10 @@ set ::bt(without_xrectsel) 0
 set ::bt(without_imagemagick) 0
 set ::bt(without_xwd) 0
 
+set ::bt(autograb) ""          ;# "" | region | fullscreen
+# 0 = unknown, 1 = X11 grab OK, -1 = no X11 grab (typical FreeBSD IM without X11 delegate)
+set ::bt(im_x11) 0
+
 # Region backends exercised under --testing (in order)
 # Preferred → fallback. Built at runtime from tools that bt_have.
 # Region: geometry tool + grab, or one-shot select+grab.
@@ -644,13 +648,19 @@ proc bt_have {name} {
             if {$::bt(without_xrectsel)} { return 0 }
             return [expr {[bt_tool_path xrectsel] ne ""}]
         }
-        import - magick {
+        import {
             if {$::bt(without_imagemagick)} { return 0 }
-            if {$name eq "magick"} {
-                return [expr {[auto_execok magick] ne ""}]
-            }
-            # import is ImageMagick legacy name
-            return [expr {[auto_execok import] ne "" || [auto_execok magick] ne ""}]
+            if {[auto_execok import] eq "" && [auto_execok magick] eq ""} { return 0 }
+            return [bt_probe_im_x11]
+        }
+        magick {
+            if {$::bt(without_imagemagick)} { return 0 }
+            return [expr {[auto_execok magick] ne "" || [auto_execok convert] ne ""}]
+        }
+        magick-x11 {
+            if {$::bt(without_imagemagick)} { return 0 }
+            if {[auto_execok magick] eq ""} { return 0 }
+            return [bt_probe_im_x11]
         }
         xwd {
             if {$::bt(without_xwd)} { return 0 }
@@ -660,6 +670,52 @@ proc bt_have {name} {
             return [expr {[auto_execok $name] ne ""}]
         }
     }
+}
+
+proc bt_probe_im_x11 {} {
+    if {$::bt(im_x11) != 0} {
+        return [expr {$::bt(im_x11) > 0}]
+    }
+    if {$::bt(without_imagemagick)} {
+        set ::bt(im_x11) -1
+        return 0
+    }
+    if {[auto_execok import] eq "" && [auto_execok magick] eq ""} {
+        set ::bt(im_x11) -1
+        return 0
+    }
+
+    # Writable temp under home (config_dir may not exist yet)
+    set dir [file join $::env(HOME) .config burnt-tickle]
+    catch {file mkdir $dir}
+    set tmp [file join $dir bt-im-x11-probe.png]
+    catch {file delete -force $tmp}
+
+    # Swallow ImageMagick's "delegate ... X11" on stderr (FreeBSD-safe)
+    set err ""
+    catch {
+        exec sh -c {
+            import -window root -crop 1x1+0+0 "$1" 2>/dev/null
+        } sh $tmp
+    } err
+
+    set ok 0
+    if {[file exists $tmp] && [file size $tmp] >= 8} {
+        set ok 1
+    }
+    catch {file delete -force $tmp}
+
+    set ::bt(im_x11) [expr {$ok ? 1 : -1}]
+    if {$::bt(im_x11) < 0} {
+        bt_log "ImageMagick: no X11 screen-grab delegate (import/x:root disabled; file magick still OK)"
+    } else {
+        bt_log "ImageMagick: X11 screen-grab available"
+    }
+    return $ok
+}
+
+proc bt_have_binary {name} {
+    return [expr {[auto_execok $name] ne ""}]
 }
 
 proc bt_tool_path {name} {
@@ -745,15 +801,15 @@ proc bt_any_full_backend {} {
 
 proc bt_region_method_ok {m} {
     switch -exact -- $m {
-        slop+scrot-a   { return [expr {[bt_have slop] && [bt_have scrot]}] }
-        slop+import    { return [expr {[bt_have slop] && [bt_have import]}] }
-        slop+magick    { return [expr {[bt_have slop] && [bt_have magick]}] }
-        xrectsel+scrot-a { return [expr {[bt_have xrectsel] && [bt_have scrot]}] }
-        xrectsel+import  { return [expr {[bt_have xrectsel] && [bt_have import]}] }
-        xrectsel+magick  { return [expr {[bt_have xrectsel] && [bt_have magick]}] }
-        scrot-s        { return [bt_have scrot] }
-        import         { return [bt_have import] }
-        default        { return 0 }
+        slop+scrot-a      { return [expr {[bt_have slop] && [bt_have scrot]}] }
+        slop+import       { return [expr {[bt_have slop] && [bt_have import]}] }
+        slop+magick       { return [expr {[bt_have slop] && [bt_have magick-x11]}] }
+        xrectsel+scrot-a  { return [expr {[bt_have xrectsel] && [bt_have scrot]}] }
+        xrectsel+import   { return [expr {[bt_have xrectsel] && [bt_have import]}] }
+        xrectsel+magick   { return [expr {[bt_have xrectsel] && [bt_have magick-x11]}] }
+        scrot-s           { return [bt_have scrot] }
+        import            { return [bt_have import] }
+        default           { return 0 }
     }
 }
 
@@ -764,7 +820,6 @@ proc bt_full_method_ok {m} {
         default     { return 0 }
     }
 }
-
 proc bt_rebuild_capture_lists {} {
     set reg {}
     foreach m $::bt(region_matrix) {
@@ -839,6 +894,8 @@ proc bt_startup_banner {} {
     if {$::bt(without_xrectsel)}    { lappend flags --without-xrectsel }
     if {$::bt(without_imagemagick)} { lappend flags --without-imagemagick }
     if {$::bt(without_xwd)} { lappend flags --without-xwd }
+    if {$::bt(autograb) eq "region"}     { lappend flags --region-pick }
+    if {$::bt(autograb) eq "fullscreen"} { lappend flags --fullscreen-grab }
     if {[llength $flags]} {
         bt_log "  Flags: $flags"
     } else {
@@ -880,6 +937,7 @@ proc bt_startup_banner {} {
 }
 
 proc parse_argv {} {
+    set ::bt(autograb) ""
     set ::bt(quiet) 0
     set ::bt(testing) 0
     set ::bt(sample) 0
@@ -908,9 +966,17 @@ proc parse_argv {} {
                 puts "  --without-slop           treat slop as not installed"
                 puts "  --without-xrectsel       treat xrectsel as not installed"
                 puts "  --without-imagemagick    treat magick/import as not installed"
-                puts "  --without-xwd           treat xwd as not installed"
+                puts "  --without-xwd            treat xwd as not installed"
                 puts "  -h, --help               this help"
+                puts "  --region, --region-pick         start UI then region capture"
+                puts "  --fullscreen, --fullscreen-grab start UI then fullscreen capture"
                 exit 0
+            }
+            --region - --region-pick {
+                set ::bt(autograb) region
+            }
+            --fullscreen - --fullscreen-grab {
+                set ::bt(autograb) fullscreen
             }
             default { lappend rest $a }
         }
@@ -3225,11 +3291,29 @@ create_ui
 
 bt_log "Burnt Tickle $::app(version) ready."
 bt_log "Approximate DPI scale factor: [get_dpi_scale]"
+
 if {$::bt(testing)} {
     bt_log "TEST mode: click Capture repeatedly to cycle backends."
 }
 if {$::bt(sample)} {
     after idle {
         after 160 load_sample
+    }
+}
+
+# One-shot grab for FVWM / CLI (UI must exist first)
+if {$::bt(autograb) eq "region"} {
+    after idle {
+        after 200 {
+            bt_log "autograb: region"
+            capture_region
+        }
+    }
+} elseif {$::bt(autograb) eq "fullscreen"} {
+    after idle {
+        after 200 {
+            bt_log "autograb: fullscreen"
+            capture_fullscreen
+        }
     }
 }
