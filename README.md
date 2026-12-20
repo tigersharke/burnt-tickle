@@ -40,6 +40,7 @@ Inspired by classic Flameshot-style workflows without Qt/Wayland requirements.
 tclsh9.1 src/burnt.tcl
 tclsh9.1 src/burnt.tcl --region
 tclsh9.1 src/burnt.tcl --fullscreen
+```
 
 ## Capture tips
 - Region: drag a rectangle (slop); double-click a window for that window (incl. frame);
