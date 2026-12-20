@@ -6,44 +6,46 @@ Inspired by classic Flameshot-style workflows without Qt/Wayland requirements.
 ## Goals
 - Very low dependency footprint (no Qt)
 - Pure X11 focus (no Wayland requirements)
-- Useful annotation tools (arrows, rectangles, text, etc.)
+- Useful annotation tools (arrows, shapes, text, markers, privacy blur)
 - Designed with FVWM 3.x in mind, but usable elsewhere
 
 ## Features
-- Fullscreen and region capture
-- Annotations: arrows, rectangles and ovals (outline/filled), highlight
-  (yellow / green / pink), text, numbered markers
-- Privacy blur (pixelate inside a rect or oval)
-- Spotlight (Gaussian blur outside a clear rect or oval)
-- PNG export and Open with (for example feh or gimp)
-- User config, optional extra fonts, capture delay, Shift constraints
-- User config under ~/.burnt-tickle or ~/.config/burnt-tickle
-- Developer triage: `--testing`, `--without-*`, `-q`
+- Fullscreen and region capture (scrot; preferred geometry via slop or xrectsel)
+- Capture delay; optional CLI autograb (`--region`, `--fullscreen`)
+- Annotations: arrows; rectangles and ovals (outline, filled, highlight, blur, spotlight)
+- Text with live ghost preview (click to place)
+- Numbered markers with contrast-aware fill, label, and ring
+- PNG export and **Open with** (configurable list, e.g. feh, gimp)
+- User config under `~/.burnt-tickle` or `~/.config/burnt-tickle`
+- Entry guards (invalid sizes/colors ignored; last good value restored)
+- Developer triage: `--testing`, `--without-*`, `-q` / `--quiet`
 
 ## Requirements
-**Required (runtime)**
 
+**Required (runtime)**
 - Tcl/Tk 9.x
 - scrot
-- ImageMagick (`magick` and/or `import`)
+- ImageMagick (`magick`; used for load/scale and some effects)
 
 **Optional (runtime)**
-
 - slop — preferred region geometry
-- xrectsel — geometry fallback if present on PATH
+- xrectsel — geometry fallback (PATH or vendored build)
+- ImageMagick `import` — only if built with X11 screen-grab support
 
-**Build (vendored tkpath from this tree)**
-
+**Build (vendored tkpath)**
 - Tk source tree with `generic/tkInt.h` (see `configure.tcl` / FreeBSD port)
 
 ## Quick start
-- tclsh9.1 src/burnt.tcl
-- or installed: burnt-tickle
+```text
+tclsh9.1 src/burnt.tcl
+tclsh9.1 src/burnt.tcl --region
+tclsh9.1 src/burnt.tcl --fullscreen
 
 ## Capture tips
 - Region: drag a rectangle (slop); double-click a window for that window (incl. frame);
   double-click desktop for a large/fullscreen-style grab (tool-dependent)
 - Delay spinbox: wait before fullscreen grab, or after region geometry before the shot
+- Startup banner lists detected tools and capture order (runtime, not build-time)
 
 ## Capture helpers
 
@@ -57,11 +59,16 @@ for testing.
 
 ## CLI
 - `-q` / `--quiet` — less terminal logging
+- `--region` — Autograb region after UI is ready
+- `--fullscreen` — Autograb fullscreen after UI is ready
+- `--sample` — Load built-in test image (no capture)
 - `--testing` — cycle capture backends (developer triage)
+- `--without-scrot, --without-slop, --without-xrectsel, --without-imagemagick, --without-xwd` — Pretend tool absent
 - `-h` / `--help`
 
 ## Config
 See share/burnt-tickle.conf.example (installed under share/burnt-tickle/).
+Copy/edit as burnt-tickle.conf in the user config directory.
 
 ## FreeBSD
 Port leaf: https://github.com/tigersharke/freebsd-burnt-tickle
