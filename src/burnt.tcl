@@ -2424,7 +2424,7 @@ proc update_capture_sensitive_ui {} {
     set st [expr {$on ? "!disabled" : "disabled"}]
 
     foreach w {
-        .toolbar.export .toolbar.undo
+        .toolbar.export
         .tools.shape .tools.style
         .tools.color .tools.thickness .tools.hcolor .tools.blur
         .style.textsize .style.textfont .style.textentry .style.textclear
@@ -3424,47 +3424,6 @@ proc update_export_state {} {
        .toolbar.export state disabled
     }
 }
-proc update_capture_sensitive_ui {} {
-    set on [have_capture]
-    set st [expr {$on ? "!disabled" : "disabled"}]
-
-    if {[winfo exists .toolbar.export]} {
-        .toolbar.export state $st
-    }
-    if {[winfo exists .toolbar.undo]} {
-        .toolbar.undo state $st
-    }
-    # Open-with: only after a successful save (keep your existing rule)
-    if {[winfo exists .toolbar.open]} {
-        if {$on && [info exists ::last_export_path] &&
-            $::last_export_path ne "" && [file readable $::last_export_path]} {
-            .toolbar.open state !disabled
-        } else {
-            .toolbar.open state disabled
-        }
-    }
-
-    foreach w {
-        .tools.shape .tools.style
-        .style.color .style.thickness .style.hcolor .style.blur
-        .style.textsize .style.textfont .style.textentry .style.textplace
-        .style.marker .style.mreset
-    } {
-        if {[winfo exists $w]} {
-            catch {$w state $st}
-        }
-    }
-
-    # Capture always on
-    foreach w {.toolbar.capfull .toolbar.capreg .toolbar.delay} {
-        if {[winfo exists $w]} {
-            catch {$w state !disabled}
-        }
-    }
-
-    update_style_controls_state
-}
-
 proc bresenham_line {photo x1 y1 x2 y2 color} {
     set dx [expr {abs($x2 - $x1)}]
     set dy [expr {abs($y2 - $y1)}]
