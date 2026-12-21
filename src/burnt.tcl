@@ -2088,6 +2088,7 @@ proc ui_bind_sanitize {w cmd} {
     bind $w <Return>   +$cmd
 }
 
+#---
 proc install_entry_guards {} {
     # Seed last-good from current globals
     foreach {k v} {
@@ -2102,25 +2103,26 @@ proc install_entry_guards {} {
         set ::ui_ok(capture_delay) $::capture_delay
     }
 
+    # Leave / Return only — never KeyRelease (breaks multi-digit typing)
     ui_bind_sanitize .tools.color        sanitize_color
     ui_bind_sanitize .tools.thickness    sanitize_thickness
     ui_bind_sanitize .tools.blur         sanitize_blur_block
     ui_bind_sanitize .style.textsize     sanitize_text_size
-    if {[winfo exists .style.textsize]} {
-        # Arrow clicks and typing both end up changing the variable
-        bind .style.textsize <KeyRelease> {+ sanitize_text_size}
-        bind .style.textsize <ButtonRelease-1> {+ sanitize_text_size}
-        # ttk::spinbox often fires this when the value settles
-        catch {
-            .style.textsize configure -command { sanitize_text_size }
-        }
-    }
     ui_bind_sanitize .style.marker       sanitize_marker_next
     ui_bind_sanitize .toolbar.delay      sanitize_capture_delay
-    ui_bind_sanitize .style.textentry sanitize_text_entry
-    # Soft cap while typing (optional but helpful)
-    if {[winfo exists .style.textentry]} {
-        bind .style.textentry <KeyRelease> {+ sanitize_text_entry}
+    ui_bind_sanitize .style.textentry    sanitize_text_entry
+
+    # Spinbox arrow buttons produce a complete value; safe to sanitize then
+    foreach {w cmd} {
+        .style.textsize  sanitize_text_size
+        .tools.thickness sanitize_thickness
+        .tools.blur      sanitize_blur_block
+        .style.marker    sanitize_marker_next
+        .toolbar.delay   sanitize_capture_delay
+    } {
+        if {[winfo exists $w]} {
+            catch {$w configure -command $cmd}
+        }
     }
 }
 # ------------------------------------------------------------
@@ -2153,9 +2155,10 @@ proc create_ui {} {
     menu .toolbar.open.m -tearoff 0
     ttk::button .toolbar.undo -text "Undo" -command undo_last
 
-    pack .toolbar.capfull .toolbar.capreg .toolbar.dl .toolbar.delay \
-        -side left -padx 2
-    pack .toolbar.undo .toolbar.open .toolbar.export -side right -padx 4
+    pack .toolbar.capfull .toolbar.capreg .toolbar.dl -side left -padx 2
+	pack .toolbar.delay -side left -padx 2
+	pack .toolbar.undo -side left -padx 3
+	pack .toolbar.open .toolbar.export -side left -padx 2
 
     catch {rebuild_open_with_menu}
 
@@ -2211,7 +2214,7 @@ proc create_ui {} {
     pack .style -side top -fill x -padx 4 -pady 2
 
     ttk::label .style.tfl -text "Font:"
-    ttk::combobox .style.textfont -width 14 -textvariable ::text_font
+    ttk::combobox .style.textfont -width 14 -state readonly -textvariable ::text_font
     catch {.style.textfont configure -values [merged_text_fonts]}
 
     ttk::label .style.tsl -text "Size:"
@@ -2749,6 +2752,8 @@ proc start_draw {x y} {
         return
     }
     if {$::tool eq "text" || $::shape_kind eq "text"} {
+        catch {sanitize_text_size}
+        catch {sanitize_color}
         set ::text_preview_suppressed 0
         show_text_preview $cx $cy
         if {[string trim $::text_entry_value] ne ""} {
@@ -3001,6 +3006,11 @@ proc create_annotation_text {x y txt} {
     return $id
 }
 
+proc push_undo {entry} {
+    lappend ::undo_stack $entry
+    update_undo_state
+}
+
 proc undo_last {} {
     if {[llength $::undo_stack] == 0} return
     set top [lindex $::undo_stack end]
@@ -3015,6 +3025,7 @@ proc undo_last {} {
         catch {image delete $patch}
         set_status "Undo blur."
         bt_log "undo blur_patch at $x1,$y1"
+        update_undo_state
         return
     }
 
@@ -3028,6 +3039,7 @@ proc undo_last {} {
         }
     }
     set_status "Undo."
+    update_undo_state
 }
 proc marker_font {} {
     return [list $::text_font $::text_size]
@@ -3081,6 +3093,8 @@ proc marker_ring_color {fill} {
 }
 proc place_numbered_marker {x y} {
     catch {sanitize_thickness}
+    catch {sanitize_marker_next}
+    catch {sanitize_text_size}
     catch {sanitize_color}
     set n $::marker_next
     set label [format "%d" $n]
@@ -3377,6 +3391,29 @@ proc have_capture {} {
     return [expr {$base ne ""}]
 }
 
+proc update_undo_state {} {
+    if {![winfo exists .toolbar.undo]} return
+
+    set n 0
+    if {[info exists ::undo_stack]} {
+        set n [llength $::undo_stack]
+    }
+
+    if {$n > 0} {
+        .toolbar.undo state !disabled
+        # Stronger label when something can be undone (not keyboard focus)
+        .toolbar.undo configure -text "Undo ($n)"
+        # Optional emphasis if the theme allows it
+        catch {
+            ttk::style configure UndoReady.TButton -foreground #8b0000
+            .toolbar.undo configure -style UndoReady.TButton
+        }
+    } else {
+        .toolbar.undo state disabled
+        .toolbar.undo configure -text "Undo"
+        catch {.toolbar.undo configure -style TButton}
+    }
+}
 proc update_export_state {} {
     if {![winfo exists .toolbar.export]} {
 			return
@@ -3427,7 +3464,7 @@ proc update_capture_sensitive_ui {} {
 
     update_style_controls_state
 }
-# Bresenham line
+
 proc bresenham_line {photo x1 y1 x2 y2 color} {
     set dx [expr {abs($x2 - $x1)}]
     set dy [expr {abs($y2 - $y1)}]
