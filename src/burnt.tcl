@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.2.6"
+set ::app(version)     "0.2.7"
 
 set ::tool        "arrow"     ;# effective id used by draw code
 set ::shape_kind  "arrow"     ;# arrow | rect | oval | text | marker
@@ -2158,10 +2158,14 @@ proc create_ui {} {
     ttk::button .toolbar.undo -text "Undo" -command undo_last
     ttk::button .toolbar.clearall -text "Clear all" -command clear_all_annotations
 
-    pack .toolbar.capfull .toolbar.capreg .toolbar.dl -side left -padx 2
-	pack .toolbar.delay -side left -padx 2
-	pack .toolbar.undo .toolbar.clearall -side left -padx 3
-	pack .toolbar.open .toolbar.export -side left -padx 2
+    pack .toolbar.capfull -side left -padx 15
+    pack .toolbar.capreg  -side left -padx 15
+    pack .toolbar.dl      -side left -padx {15 1}
+    pack .toolbar.delay   -side left -padx {1 15}
+    pack .toolbar.undo    -side left -padx 15
+    pack .toolbar.clearall -side left -padx 15
+    pack .toolbar.open    -side left -padx 15
+    pack .toolbar.export  -side left -padx 16
 
     catch {rebuild_open_with_menu}
 
@@ -2201,14 +2205,18 @@ proc create_ui {} {
     ttk::spinbox .tools.blur -from 4 -to 48 -increment 2 -width 3 \
         -textvariable ::blur_block
 
-    pack \
-        .tools.sl .tools.shape \
-        .tools.yl .tools.style \
-        .tools.cl .tools.color \
-        .tools.tl .tools.thickness \
-        .tools.hl .tools.hcolor \
-        .tools.bl .tools.blur \
-        -side left -padx 2
+    pack .tools.sl        -side left -padx {4 1}
+    pack .tools.shape     -side left -padx {1 21}
+    pack .tools.yl        -side left -padx {0 1}
+    pack .tools.style     -side left -padx {1 21}
+    pack .tools.cl        -side left -padx {0 1}
+    pack .tools.color     -side left -padx {1 21}
+    pack .tools.tl        -side left -padx {0 1}
+    pack .tools.thickness -side left -padx {1 21}
+    pack .tools.hl        -side left -padx {0 1}
+    pack .tools.hcolor    -side left -padx {1 21}
+    pack .tools.bl        -side left -padx {0 1}
+    pack .tools.blur      -side left -padx {1 4}
 
     # ------------------------------------------------------------------
     # Row 3: text + markers
@@ -2218,7 +2226,7 @@ proc create_ui {} {
 
     # Group: font family + size (pt)
     ttk::labelframe .style.fontgrp -text "Font"
-    ttk::combobox .style.fontgrp.face -width 14 -state readonly \
+    ttk::combobox .style.fontgrp.face -width 24 -state readonly \
         -textvariable ::text_font
     catch {.style.fontgrp.face configure -values [merged_text_fonts]}
     ttk::spinbox .style.fontgrp.size -from 8 -to 72 -width 3 \
@@ -2229,9 +2237,10 @@ proc create_ui {} {
 
     # Group: text entry + clear
     ttk::labelframe .style.textgrp -text "Text"
-    ttk::entry .style.textgrp.entry -textvariable ::text_entry_value -width 18
+    ttk::entry .style.textgrp.entry -textvariable ::text_entry_value -width 8
     ttk::button .style.textgrp.clear -text "×" -width 2 -command clear_text_entry
-    pack .style.textgrp.entry .style.textgrp.clear -side left -padx 2 -pady 2
+    pack .style.textgrp.clear -side right -padx 2 -pady 2
+    pack .style.textgrp.entry -side left -padx 2 -pady 2 -expand 1 -fill x
 
     # Group: marker + reset
     ttk::labelframe .style.markgrp -text "Marker #"
@@ -2245,7 +2254,12 @@ proc create_ui {} {
     }
     pack .style.markgrp.spin .style.markgrp.reset -side left -padx 2 -pady 2
 
-    pack .style.fontgrp .style.textgrp .style.markgrp -side left -padx 3 -pady 1
+    # Fully justify the three groups across the row width
+    grid .style.fontgrp .style.textgrp .style.markgrp -in .style \
+        -row 0 -padx 3 -pady 1 -sticky ew
+    grid columnconfigure .style 0 -weight 0
+    grid columnconfigure .style 1 -weight 1
+    grid columnconfigure .style 2 -weight 0
 
     # ------------------------------------------------------------------
     # Status + canvas
@@ -3436,28 +3450,35 @@ proc have_capture {} {
     set base [lindex [.c find withtag baseimage] 0]
     return [expr {$base ne ""}]
 }
-
 proc update_undo_state {} {
-    if {![winfo exists .toolbar.undo]} return
-
     set n 0
     if {[info exists ::undo_stack]} {
         set n [llength $::undo_stack]
     }
 
-    if {$n > 0} {
-        .toolbar.undo state !disabled
-        # Stronger label when something can be undone (not keyboard focus)
-        .toolbar.undo configure -text "Undo ($n)"
-        # Optional emphasis if the theme allows it
-        catch {
-            ttk::style configure UndoReady.TButton -foreground #8b0000
-            .toolbar.undo configure -style UndoReady.TButton
+    # Undo
+    if {[winfo exists .toolbar.undo]} {
+        if {$n > 0} {
+            .toolbar.undo state !disabled
+            .toolbar.undo configure -text "Undo ($n)"
+            catch {
+                ttk::style configure UndoReady.TButton -foreground #8b0000
+                .toolbar.undo configure -style UndoReady.TButton
+            }
+        } else {
+            .toolbar.undo state disabled
+            .toolbar.undo configure -text "Undo"
+            catch {.toolbar.undo configure -style TButton}
         }
-    } else {
-        .toolbar.undo state disabled
-        .toolbar.undo configure -text "Undo"
-        catch {.toolbar.undo configure -style TButton}
+    }
+
+    # Clear all — same rule as Undo (dim until first annotation on stack)
+    if {[winfo exists .toolbar.clearall]} {
+        if {$n > 0} {
+            .toolbar.clearall state !disabled
+        } else {
+            .toolbar.clearall state disabled
+        }
     }
 }
 proc update_export_state {} {
