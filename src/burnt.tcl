@@ -310,7 +310,7 @@ proc save_full_base_undo {} {
     if {$base eq ""} { return 0 }
     set patch [image create photo]
     $patch copy $base
-    lappend ::undo_stack [list blur_patch 0 0 $patch]
+    push_undo [list blur_patch 0 0 $patch]
     return 1
 }
 
@@ -388,6 +388,7 @@ proc apply_spotlight_rect {xa ya xb yb} {
 }
 
 proc apply_pixelate_outside_rect {x1 y1 x2 y2} {
+# This is a fallback for the Gaussian blur tool, same type of altered frame with clear center.
     catch {sanitize_thickness}
     catch {sanitize_color}
     set base [get_base_photo]
@@ -549,7 +550,7 @@ proc apply_blur_rect {xa ya xb yb} {
     # Save patch for undo
     set patch [image create photo]
     $patch copy $base -from $x1 $y1 $x2 $y2
-    lappend ::undo_stack [list blur_patch $x1 $y1 $patch]
+    push_undo [list blur_patch $x1 $y1 $patch]
 
     set bw [expr {$x2 - $x1}]
     set bh [expr {$y2 - $y1}]
@@ -608,7 +609,7 @@ proc apply_blur_oval {xa ya xb yb} {
 
     set patch [image create photo]
     $patch copy $base -from $x1 $y1 $x2 $y2
-    lappend ::undo_stack [list blur_patch $x1 $y1 $patch]
+    push_undo [list blur_patch $x1 $y1 $patch]
 
     bt_log "blur oval bbox ${x1},${y1}–${x2},${y2} block=$block"
 
@@ -1844,8 +1845,10 @@ proc text_ghost_string {} {
 
 proc cancel_text_preview {} {
     set ::text_preview_suppressed 1
+    set ::pending_text_x {}
+    set ::pending_text_y {}
     clear_text_preview
-    set_status "Text preview cancelled (move alone will not restore it)."
+    set_status "Text preview cancelled (Esc). Click canvas or type to resume."
 }
 
 proc clear_text_preview {} {
@@ -1925,7 +1928,7 @@ proc place_pending_text {} {
     clear_text_preview
     set id [create_annotation_text $::pending_text_x $::pending_text_y $txt]
     if {$id ne ""} {
-        lappend ::undo_stack $id
+		push_undo $id
         set_status "Placed text (entry kept — Clear to empty it)."
         set ::text_preview_suppressed 0
     }
@@ -2088,7 +2091,6 @@ proc ui_bind_sanitize {w cmd} {
     bind $w <Return>   +$cmd
 }
 
-#---
 proc install_entry_guards {} {
     # Seed last-good from current globals
     foreach {k v} {
@@ -2308,7 +2310,7 @@ proc create_ui {} {
             set_status "Capture the screen or a region before saving."
         }
     }
-    bind . <Escape> {
+    bind all <Escape> {
         set ::drawing 0
         catch {.c delete temp}
         set ::temp_item ""
@@ -2919,8 +2921,9 @@ proc end_draw {x y {state 0}} {
     if {[llength $ids] > 0} {
         foreach id $ids {
             .c itemconfigure $id -tags annotation
-            lappend ::undo_stack $id
         }
+        # One undo step for the whole stroke (line + arrowhead, etc.)
+		push_undo $ids
         set ::temp_item ""
     }
 }
@@ -3152,7 +3155,7 @@ proc place_numbered_marker {x y} {
         }
     }
 
-    lappend ::undo_stack [list $circ $tid]
+	push_undo [list $circ $tid]
     incr ::marker_next
     set_status "Placed marker $label. Next: $::marker_next"
     return [list $circ $tid]
