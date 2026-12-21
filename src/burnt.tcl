@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.2.5"
+set ::app(version)     "0.2.6"
 
 set ::tool        "arrow"     ;# effective id used by draw code
 set ::shape_kind  "arrow"     ;# arrow | rect | oval | text | marker
@@ -150,7 +150,7 @@ proc bt_tool_hotkey {key} {
             return
         }
         # Also: any widget under the text row that is an entry
-        if {[string match ".style.textentry*" $w]} {
+        if {[string match ".style.textgrp.entry*" $w]} {
             return
         }
     }
@@ -1915,8 +1915,8 @@ proc place_pending_text {} {
     set txt [string trim $::text_entry_value]
     if {$txt eq ""} {
         set_status "Type something in the Text field first (or Place uses the ghost only after you type)."
-        if {[winfo exists .style.textentry]} {
-            focus -force .style.textentry
+        if {[winfo exists .style.textgrp.entry]} {
+            focus -force .style.textgrp.entry
         }
         return
     }
@@ -1941,8 +1941,8 @@ proc clear_text_entry {} {
     if {$::pending_text_x ne "" && ($::tool eq "text" || $::shape_kind eq "text")} {
         show_text_preview $::pending_text_x $::pending_text_y
     }
-    if {[winfo exists .style.textentry]} {
-        focus -force .style.textentry
+    if {[winfo exists .style.textgrp.entry]} {
+        focus -force .style.textgrp.entry
     }
     set_status "Text field cleared."
 }
@@ -2109,17 +2109,17 @@ proc install_entry_guards {} {
     ui_bind_sanitize .tools.color        sanitize_color
     ui_bind_sanitize .tools.thickness    sanitize_thickness
     ui_bind_sanitize .tools.blur         sanitize_blur_block
-    ui_bind_sanitize .style.textsize     sanitize_text_size
-    ui_bind_sanitize .style.marker       sanitize_marker_next
+    ui_bind_sanitize .style.fontgrp.size     sanitize_text_size
+    ui_bind_sanitize .style.markgrp.spin       sanitize_marker_next
     ui_bind_sanitize .toolbar.delay      sanitize_capture_delay
-    ui_bind_sanitize .style.textentry    sanitize_text_entry
+    ui_bind_sanitize .style.textgrp.entry    sanitize_text_entry
 
     # Spinbox arrow buttons produce a complete value; safe to sanitize then
     foreach {w cmd} {
-        .style.textsize  sanitize_text_size
+        .style.fontgrp.size  sanitize_text_size
         .tools.thickness sanitize_thickness
         .tools.blur      sanitize_blur_block
-        .style.marker    sanitize_marker_next
+        .style.markgrp.spin    sanitize_marker_next
         .toolbar.delay   sanitize_capture_delay
     } {
         if {[winfo exists $w]} {
@@ -2156,10 +2156,11 @@ proc create_ui {} {
     ttk::menubutton .toolbar.open -text "Open with" -menu .toolbar.open.m
     menu .toolbar.open.m -tearoff 0
     ttk::button .toolbar.undo -text "Undo" -command undo_last
+    ttk::button .toolbar.clearall -text "Clear all" -command clear_all_annotations
 
     pack .toolbar.capfull .toolbar.capreg .toolbar.dl -side left -padx 2
 	pack .toolbar.delay -side left -padx 2
-	pack .toolbar.undo -side left -padx 3
+	pack .toolbar.undo .toolbar.clearall -side left -padx 3
 	pack .toolbar.open .toolbar.export -side left -padx 2
 
     catch {rebuild_open_with_menu}
@@ -2215,32 +2216,36 @@ proc create_ui {} {
     ttk::frame .style
     pack .style -side top -fill x -padx 4 -pady 2
 
-    ttk::label .style.tfl -text "Font:"
-    ttk::combobox .style.textfont -width 14 -state readonly -textvariable ::text_font
-    catch {.style.textfont configure -values [merged_text_fonts]}
-
-    ttk::label .style.tsl -text "Size:"
-    ttk::spinbox .style.textsize -from 8 -to 72 -width 3 \
+    # Group: font family + size (pt)
+    ttk::labelframe .style.fontgrp -text "Font"
+    ttk::combobox .style.fontgrp.face -width 14 -state readonly \
+        -textvariable ::text_font
+    catch {.style.fontgrp.face configure -values [merged_text_fonts]}
+    ttk::spinbox .style.fontgrp.size -from 8 -to 72 -width 3 \
         -textvariable ::text_size
+    ttk::label .style.fontgrp.unit -text "pt"
+    pack .style.fontgrp.face .style.fontgrp.size .style.fontgrp.unit \
+        -side left -padx 2 -pady 2
 
-    ttk::label .style.tel -text "Text:"
-    ttk::entry .style.textentry -textvariable ::text_entry_value -width 20
-    ttk::button .style.textclear -text "×" -width 2 -command clear_text_entry
+    # Group: text entry + clear
+    ttk::labelframe .style.textgrp -text "Text"
+    ttk::entry .style.textgrp.entry -textvariable ::text_entry_value -width 18
+    ttk::button .style.textgrp.clear -text "×" -width 2 -command clear_text_entry
+    pack .style.textgrp.entry .style.textgrp.clear -side left -padx 2 -pady 2
 
-    ttk::label .style.ml -text "Marker #:"
-    ttk::spinbox .style.marker -from 1 -to 999 -width 3 \
+    # Group: marker + reset
+    ttk::labelframe .style.markgrp -text "Marker #"
+    ttk::spinbox .style.markgrp.spin -from 1 -to 999 -width 3 \
         -textvariable ::marker_next
-    ttk::button .style.mreset -text "Reset #" -command {
+    ttk::button .style.markgrp.reset -text "↺" -width 2 -command {
         set ::marker_next 1
+        set ::ui_ok(marker_next) 1
+        catch {sanitize_marker_next}
         set_status "Marker counter reset to 1."
     }
+    pack .style.markgrp.spin .style.markgrp.reset -side left -padx 2 -pady 2
 
-    pack \
-        .style.tfl .style.textfont \
-        .style.tsl .style.textsize \
-        .style.tel .style.textentry .style.textclear \
-        .style.ml .style.marker .style.mreset \
-        -side left -padx 2
+    pack .style.fontgrp .style.textgrp .style.markgrp -side left -padx 3 -pady 1
 
     # ------------------------------------------------------------------
     # Status + canvas
@@ -2319,18 +2324,18 @@ proc create_ui {} {
     bind .c <Escape> {
         cancel_text_preview
     }
-    bind .style.textentry <Escape> {
+    bind .style.textgrp.entry <Escape> {
         cancel_text_preview
         break
     }
-    bind .style.textentry <KeyRelease> {
+    bind .style.textgrp.entry <KeyRelease> {
         set ::text_preview_suppressed 0
         if {($::tool eq "text" || $::shape_kind eq "text") &&
             $::pending_text_x ne ""} {
             show_text_preview $::pending_text_x $::pending_text_y
         }
     }
-    bind .style.textentry <Return> { place_pending_text }
+    bind .style.textgrp.entry <Return> { place_pending_text }
     install_entry_guards
 }
 proc effective_tool {} {
@@ -2431,8 +2436,8 @@ proc update_capture_sensitive_ui {} {
         .toolbar.export
         .tools.shape .tools.style
         .tools.color .tools.thickness .tools.hcolor .tools.blur
-        .style.textsize .style.textfont .style.textentry .style.textclear
-        .style.marker .style.mreset
+        .style.fontgrp.size .style.fontgrp.face .style.textgrp.entry .style.textgrp.clear
+        .style.markgrp.spin .style.markgrp.reset
     } {
         if {[winfo exists $w]} {
             catch {$w state $st}
@@ -3046,6 +3051,41 @@ proc undo_last {} {
     }
     set_status "Undo."
     update_undo_state
+}
+proc clear_all_annotations {} {
+    if {![winfo exists .c]} return
+
+    set hasUndo [expr {[llength $::undo_stack] > 0}]
+    set hasItems 0
+    if {[.c find withtag annotation] ne "" ||
+        [.c find withtag marker] ne ""} {
+        set hasItems 1
+    }
+    if {!$hasUndo && !$hasItems} {
+        set_status "Nothing to clear."
+        return
+    }
+
+    set ans [tk_messageBox -icon question -type yesno -title "Clear all" \
+        -message "Remove all annotations on this image?"]
+    if {$ans ne "yes"} return
+
+    catch {.c delete annotation}
+    catch {.c delete marker}
+    catch {.c delete textannot}
+    catch {.c delete textpreview}
+    catch {.c delete temp}
+
+    foreach entry $::undo_stack {
+        if {[llength $entry] >= 1 && [lindex $entry 0] eq "blur_patch"} {
+            catch {image delete [lindex $entry 3]}
+        }
+    }
+    set ::undo_stack {}
+    set ::temp_item ""
+    set ::drawing 0
+    catch {update_undo_state}
+    set_status "All annotations cleared."
 }
 proc marker_font {} {
     return [list $::text_font $::text_size]
