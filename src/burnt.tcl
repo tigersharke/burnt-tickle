@@ -2280,6 +2280,7 @@ proc create_ui {} {
     catch {update_capture_sensitive_ui}
     catch {update_export_state}
     catch {update_open_with_state}
+    catch {update_undo_state}
 
     wm geometry . 986x560
     update idletasks
@@ -2419,6 +2420,7 @@ proc set_tool {t} {
     apply_shape_style
 }
 
+#first
 proc update_capture_sensitive_ui {} {
     set on [have_capture]
     set st [expr {$on ? "!disabled" : "disabled"}]
@@ -2451,6 +2453,7 @@ proc update_capture_sensitive_ui {} {
         }
     }
     update_style_controls_state
+    update_undo_state
 }
 
 proc enforce_thickness_limits {} {
