@@ -74,6 +74,7 @@ set ::checker_c1   "#909090"
 set ::checker_c2   "#646464"
 
 set ::last_export_path ""
+set ::last_capture_path ""
 set ::open_with_list {feh gimp}
 
 set ::capture_delay 0
@@ -1086,6 +1087,18 @@ proc test_advance_full {{elapsed_ms 0} {result "?"}} {
         set ::bt(test_index_full) 0
     }
 }
+proc open_with_resolve_path {} {
+    if {$::last_export_path ne "" && [file exists $::last_export_path]} {
+        return $::last_export_path
+    }
+    if {[info exists ::last_capture_path] &&
+        $::last_capture_path ne "" &&
+        [file exists $::last_capture_path]} {
+        return $::last_capture_path
+    }
+    return ""
+}
+
 proc rebuild_open_with_menu {} {
     if {![winfo exists .toolbar.open.m]} return
     .toolbar.open.m delete 0 end
@@ -1094,7 +1107,7 @@ proc rebuild_open_with_menu {} {
         set cmd [string trim $cmd]
         if {$cmd eq ""} continue
         .toolbar.open.m add command -label $cmd \
-            -command [list open_with_file $::last_export_path $cmd]
+            -command [list open_with_app $cmd]
         incr n
     }
     if {$n == 0} {
@@ -1102,6 +1115,10 @@ proc rebuild_open_with_menu {} {
             -label "(set open_with in burnt-tickle.conf)" \
             -state disabled
     }
+}
+
+proc open_with_app {cmd} {
+    open_with_file [open_with_resolve_path] $cmd
 }
 
 proc update_open_with_state {} {
@@ -1181,7 +1198,7 @@ proc mark_export_done {path} {
 }
 proc open_with_file {path {cmd ""}} {
     if {$path eq "" || ![file exists $path]} {
-        set_status "Nothing to open — save a PNG first."
+        set_status "Nothing to open — capture or save a PNG first."
         return
     }
     if {$cmd eq ""} {
@@ -2293,7 +2310,7 @@ proc create_ui {} {
     catch {.style.fontgrp.face configure -values [merged_text_fonts]}
     ttk::spinbox .style.fontgrp.size -from 8 -to 72 -width 3 \
         -textvariable ::text_size
-    ttk::label .style.fontgrp.unit -text "pt"
+    ttk::label .style.fontgrp.unit -text "pt" -padding {4 5}
     pack .style.fontgrp.face .style.fontgrp.size .style.fontgrp.unit \
         -side left -padx 2 -pady 2
 
@@ -2318,7 +2335,7 @@ proc create_ui {} {
 
     # Fully justify the three groups across the row width
     grid .style.fontgrp .style.textgrp .style.markgrp -in .style \
-        -row 0 -padx 3 -pady 1 -sticky ew
+        -row 0 -padx 3 -sticky ew
     grid columnconfigure .style 0 -weight 0
     grid columnconfigure .style 1 -weight 1
     grid columnconfigure .style 2 -weight 0
@@ -2542,15 +2559,8 @@ proc update_capture_sensitive_ui {} {
         }
     }
 
-    if {[winfo exists .toolbar.open]} {
-        if {$on && [info exists ::last_export_path] &&
-            $::last_export_path ne "" &&
-            [file readable $::last_export_path]} {
-            .toolbar.open state !disabled
-        } else {
-            .toolbar.open state disabled
-        }
-    }
+    catch {update_open_with_state}
+
     if {[winfo exists .toolbar.copy]} {
         if {[have_capture]} {
             .toolbar.copy state !disabled
@@ -2723,11 +2733,14 @@ proc load_image_file {path} {
     .c configure -scrollregion [list 0 0 $::img_width $::img_height]
     puts "Loaded image $path (${::img_width}x${::img_height})"
 
+    set ::last_capture_path $path
+    catch {update_open_with_state}
+    catch {update_export_state}
+    catch {update_capture_sensitive_ui}
+
     fit_window_to_image
     set_status "Loaded ${::img_width}x${::img_height}. Hold Shift for constrained shapes."
     refresh_checker
-    update_export_state
-    update_capture_sensitive_ui
 }
 proc fit_window_to_image {} {
     if {![info exists ::img_width] || $::img_width < 1} return
