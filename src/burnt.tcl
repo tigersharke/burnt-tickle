@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.2.7"
+set ::app(version)     "0.2.8"
 
 set ::tool        "arrow"     ;# effective id used by draw code
 set ::shape_kind  "arrow"     ;# arrow | rect | oval | text | marker
@@ -1102,23 +1102,82 @@ proc open_with_resolve_path {} {
 proc rebuild_open_with_menu {} {
     if {![winfo exists .toolbar.open.m]} return
     .toolbar.open.m delete 0 end
-    set n 0
+
+    # Cascade menus must not be re-created if they already exist
+    foreach sub {ann cap} {
+        set w .toolbar.open.m.$sub
+        if {[winfo exists $w]} {
+            destroy $w
+        }
+    }
+
+    set apps {}
     foreach cmd $::open_with_list {
         set cmd [string trim $cmd]
-        if {$cmd eq ""} continue
-        .toolbar.open.m add command -label $cmd \
-            -command [list open_with_app $cmd]
-        incr n
+        if {$cmd ne ""} { lappend apps $cmd }
     }
-    if {$n == 0} {
+    if {[llength $apps] == 0} {
         .toolbar.open.m add command \
             -label "(set open_with in burnt-tickle.conf)" \
             -state disabled
+        return
     }
+
+    menu .toolbar.open.m.ann -tearoff 0
+    menu .toolbar.open.m.cap -tearoff 0
+
+    foreach cmd $apps {
+        .toolbar.open.m.ann add command -label $cmd \
+            -command [list open_with_app $cmd annotated]
+        .toolbar.open.m.cap add command -label $cmd \
+            -command [list open_with_app $cmd capture]
+    }
+
+    .toolbar.open.m add cascade -label "Added annotations" \
+        -menu .toolbar.open.m.ann
+    .toolbar.open.m add cascade -label "Initial capture" \
+        -menu .toolbar.open.m.cap
 }
 
-proc open_with_app {cmd} {
-    open_with_file [open_with_resolve_path] $cmd
+proc open_with_app {cmd {mode annotated}} {
+    if {![have_capture]} {
+        set_status "Capture before opening."
+        return
+    }
+    if {$cmd eq ""} {
+        set cmd [lindex $::open_with_list 0]
+    }
+    if {$cmd eq ""} {
+        set_status "No open_with apps configured."
+        return
+    }
+
+    set path ""
+    if {$mode eq "capture"} {
+        set path [open_with_resolve_path]
+        # Prefer raw capture when asked
+        if {[info exists ::last_capture_path] &&
+            $::last_capture_path ne "" &&
+            [file exists $::last_capture_path]} {
+            set path $::last_capture_path
+        }
+    } else {
+        # annotated: same pipeline as clipboard
+        set cfg [config_dir]
+        file mkdir $cfg
+        set path [file join $cfg burnt-tickle-view.png]
+        catch {file delete -force $path}
+        if {![export_png $path -silent]} {
+            set_status "Open with: export failed."
+            return
+        }
+        if {![file exists $path] || [file size $path] < 32} {
+            set_status "Open with: empty export."
+            return
+        }
+    }
+
+    open_with_file $path $cmd
 }
 
 proc update_open_with_state {} {
@@ -1481,8 +1540,8 @@ proc config_set_key {key val} {
 proc load_user_config {} {
     config_apply_defaults
     set ::text_fonts_from_conf {}
-    set ::capture_max_width 1920
-    set ::capture_max_height 1080
+    set ::capture_max_width 0
+    set ::capture_max_height 0
     set ::export_dir [config_dir]
     set ::open_with_list {feh gimp}
     set ::last_export_path ""
@@ -2593,52 +2652,85 @@ proc enforce_thickness_limits {} {
 # Test image
 # ------------------------------------------------------------
 proc load_photo_any {path} {
-    puts "load_photo_any: $path"
+    bt_log "load_photo_any: $path"
 
-    # 1) Try native -file (works if Tk is fixed later)
+    # 1) Native Tk photo (rare for PNG on some builds)
     if {![catch {set img [image create photo -file $path]}]} {
         if {[$img cget -width] > 0 && [$img cget -height] > 0} {
-            puts "  native -file OK: [$img cget -width]x[$img cget -height]"
+            bt_log "  native -file OK: [$img cget -width]x[$img cget -height]"
             return $img
         }
         catch {image delete $img}
     }
 
-    set mw 1920
-    set mh 1080
+    set cfgdir [config_dir]
+    file mkdir $cfgdir
+    set ppm [file join $cfgdir load-tmp.ppm]
+
+    set mw 0
+    set mh 0
     if {[info exists ::capture_max_width] && $::capture_max_width > 0} {
         set mw $::capture_max_width
     }
     if {[info exists ::capture_max_height] && $::capture_max_height > 0} {
         set mh $::capture_max_height
     }
-    set geom "${mw}x${mh}>"
 
-    set_status "Scaling / converting capture for the editor (${mw}x${mh} max)…"
+    # --- attempt A: full-res (or explicit max if both mw,mh > 0) ---
+    set img [load_photo_via_ppm $path $ppm $mw $mh]
+    if {$img ne ""} {
+        return $img
+    }
 
-    set cfgdir [config_dir]
-    file mkdir $cfgdir
-    set ppm [file join $cfgdir load-tmp.ppm]
+    # --- attempt B: fallback 1920x1080 if full-res failed and we were uncapped ---
+    if {$mw == 0 && $mh == 0} {
+        bt_log "  full-res load failed; retrying at 1920x1080"
+        set_status "Full-res load failed; using 1920×1080 working size…"
+        set img [load_photo_via_ppm $path $ppm 1920 1080]
+        if {$img ne ""} {
+            bt_log "  fallback OK: [$img cget -width]x[$img cget -height]"
+            return $img
+        }
+    }
 
-    # Only shrink if larger than mw x mh
-    if {[catch {
-        exec magick $path -resize $geom -depth 8 -define ppm:format=6 $ppm
-    } err] && [catch {
-        exec magick $path -resize $geom -depth 8 $ppm
-    } err2]} {
-        puts "  magick failed: $err / $err2"
+    bt_log "  load_photo_any: all methods failed"
+    return ""
+}
+# mw/mh 0 = no -resize (full pixel size). Both >0 → magick "${mw}x${mh}>"
+proc load_photo_via_ppm {path ppm mw mh} {
+    catch {file delete -force $ppm}
+
+    if {$mw > 0 && $mh > 0} {
+        set geom "${mw}x${mh}>"
+        set_status "Converting capture (max ${mw}x${mh})…"
+        bt_log "  magick resize $geom"
+        set ok [expr {
+            [catch {exec magick $path -resize $geom -depth 8 -define ppm:format=6 $ppm} err] == 0 ||
+            [catch {exec magick $path -resize $geom -depth 8 $ppm} err2] == 0
+        }]
+    } else {
+        set_status "Converting capture at full resolution…"
+        bt_log "  magick full-res → ppm"
+        set ok [expr {
+            [catch {exec magick $path -depth 8 -define ppm:format=6 $ppm} err] == 0 ||
+            [catch {exec magick $path -depth 8 $ppm} err2] == 0
+        }]
+    }
+
+    if {!$ok} {
+        bt_log "  magick failed"
         return ""
     }
     if {![file exists $ppm] || [file size $ppm] < 32} {
-        puts "  ppm missing after convert"
+        bt_log "  ppm missing after convert"
         return ""
     }
-    puts "  converted ppm size=[file size $ppm]"
+    bt_log "  converted ppm size=[file size $ppm]"
 
     set img [read_ppm_p6 $ppm]
     catch {file delete -force $ppm}
     if {$img ne ""} {
-        puts "  read_ppm_p6 OK: [$img cget -width]x[$img cget -height]"
+        bt_log "  read_ppm_p6 OK: [$img cget -width]x[$img cget -height]"
     }
     return $img
 }

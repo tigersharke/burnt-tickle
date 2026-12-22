@@ -27,8 +27,9 @@
 # marker_radius_pad = 1.35
 
 # --- Capture editor limits (0 = use built-in default) ---
-# capture_max_width = 1920
-# capture_max_height = 1080
+# Optional: capture_max_width 1920 / capture_max_height 1080 to limit working size
+# capture_max_width = 0
+# capture_max_height = 0
 
 # --- Export / tools (optional; empty = auto-detect) ---
 # Default save folder for the Export dialog.

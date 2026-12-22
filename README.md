@@ -10,27 +10,47 @@ Inspired by classic Flameshot-style workflows without Qt/Wayland requirements.
 - Designed with FVWM 3.x in mind, but usable elsewhere
 
 ## Features
-- Fullscreen and region capture (scrot; preferred geometry via slop or xrectsel)
-- Capture delay; optional CLI autograb (`--region`, `--fullscreen`)
+- Fullscreen and region capture (scrot; region geometry via slop or xrectsel)
+- Capture delay; CLI autograb (`--region`, `--fullscreen`)
 - Annotations: arrows; rectangles and ovals (outline, filled, highlight, blur, spotlight)
 - Text with live ghost preview (click to place)
 - Numbered markers with contrast-aware fill, label, and ring
-- PNG export and **Open with** (configurable list, e.g. feh, gimp)
+- PNG save; **Copy** to clipboard (xclip preferred)
+- **Open with** cascades: current view (with annotations) or initial capture file
+- Working image size matches the capture by default (full resolution when possible)
 - User config under `~/.burnt-tickle` or `~/.config/burnt-tickle`
-- Entry guards (invalid sizes/colors ignored; last good value restored)
+- Entry guards (invalid values restored on leave)
 - Developer triage: `--testing`, `--without-*`, `-q` / `--quiet`
+
+### Image size (0.2.8)
+
+Large captures are loaded at **full resolution** into the editor when possible.
+Save, Copy, and Open → *Added annotations* use that same working size.
+
+Optional config keys `capture_max_width` / `capture_max_height` can still limit
+the working size (set to `0` for no cap; the default). If a full-resolution load
+fails, Burnt Tickle may fall back to a smaller working size and report that in
+the status/log.
+
+Open → *Initial capture* opens the original grab file on disk (useful when you
+want the file scrot wrote, independent of the editor view).
+
+Earlier builds often downscaled large grabs toward 1920×1080 on load; that is
+no longer automatic.
 
 ## Requirements
 
 **Required (runtime)**
 - Tcl/Tk 9.x
 - scrot
-- ImageMagick (`magick`; used for load/scale and some effects)
+- ImageMagick (`magick`; used for conveert/load and some effects)
 
 **Optional (runtime)**
 - slop — preferred region geometry
-- xrectsel — geometry fallback (PATH or vendored build)
+- xrectsel — geometry fallback (PATH or vendored under `vendor/xrectsel`)
+- xclip — clipboard image copy (xsel is a weaker fallback)
 - ImageMagick `import` — only if built with X11 screen-grab support
+- xwd — extra export/grab path when available
 
 **Build (vendored tkpath)**
 - Tk source tree with `generic/tkInt.h` (see `configure.tcl` / FreeBSD port)
@@ -64,12 +84,17 @@ for testing.
 - `--fullscreen` — Autograb fullscreen after UI is ready
 - `--sample` — Load built-in test image (no capture)
 - `--testing` — cycle capture backends (developer triage)
-- `--without-scrot, --without-slop, --without-xrectsel, --without-imagemagick, --without-xwd` — Pretend tool absent
+- `--without-scrot, --without-slop, --without-xrectsel, 
+	--without-imagemagick, --without-xwd` — Pretend tool absent
 - `-h` / `--help`
 
 ## Config
-See share/burnt-tickle.conf.example (installed under share/burnt-tickle/).
-Copy/edit as burnt-tickle.conf in the user config directory.
+Example: share/burnt-tickle.conf.example (installed under share/burnt-tickle/
+when packaged). On first run a user config is created under the preferred config
+directory as burnt-tickle.conf.
+
+Useful keys include fonts, open_with, export_dir, capture delay, and optional
+capture_max_width / capture_max_height (use 0 for full-resolution working images).
 
 ## FreeBSD
 Port leaf: https://github.com/tigersharke/freebsd-burnt-tickle
