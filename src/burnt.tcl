@@ -698,6 +698,12 @@ proc bt_have {name} {
             if {$::bt(without_xwd)} { return 0 }
             return [expr {[auto_execok xwd] ne ""}]
         }
+        xclip {
+            return [expr {[auto_execok xclip] ne ""}]
+        }
+        xsel {
+            return [expr {[auto_execok xsel] ne ""}]
+        }
         default {
             return [expr {[auto_execok $name] ne ""}]
         }
@@ -932,7 +938,7 @@ proc bt_startup_banner {} {
         bt_log "  Flags: (none)"
     }
     bt_log "Tools:"
-    foreach t {scrot slop xrectsel import magick xwd} {
+    foreach t {scrot slop xrectsel import magick xwd xclip xsel} {
         bt_log [bt_tool_status_line $t]
     }
     bt_rebuild_capture_lists
@@ -1100,7 +1106,7 @@ proc rebuild_open_with_menu {} {
 
 proc update_open_with_state {} {
     if {![winfo exists .toolbar.open]} return
-    if {$::last_export_path ne "" && [file exists $::last_export_path]} {
+    if {[have_capture]} {
         .toolbar.open state !disabled
     } else {
         .toolbar.open state disabled
@@ -1142,7 +1148,7 @@ proc copy_to_clipboard {} {
     set ok 0
     if {$helper eq "xclip"} {
         if {[catch {
-            exec xclip -selection clipboard -t image/png -i $tmp
+            exec xclip -selection clipboard -t image/png -i $tmp &
         } err] == 0} {
             set ok 1
         } else {
@@ -1151,7 +1157,7 @@ proc copy_to_clipboard {} {
     } elseif {$helper eq "xsel"} {
         # xsel is weaker for image/png; try anyway
         if {[catch {
-            exec xsel --clipboard --input < $tmp
+            exec xsel --clipboard --input < $tmp &
         } err] == 0} {
             set ok 1
         } else {
@@ -2240,13 +2246,11 @@ proc create_ui {} {
     ttk::combobox .tools.shape -width 8 -state readonly \
         -values {arrow rect oval text marker} \
         -textvariable ::shape_kind
-    bind .tools.shape <<ComboboxSelected>> { apply_shape_style }
 
     ttk::label .tools.yl -text "Style:"
     ttk::combobox .tools.style -width 9 -state readonly \
         -values {outline filled highlight blur spotlight} \
         -textvariable ::shape_style
-    bind .tools.style <<ComboboxSelected>> { apply_shape_style }
 
     ttk::label .tools.cl -text "Color:"
     ttk::entry .tools.color -textvariable ::color -width 8
@@ -2258,9 +2262,6 @@ proc create_ui {} {
     ttk::label .tools.hl -text "Hilight:"
     ttk::combobox .tools.hcolor -width 7 -state readonly \
         -values {yellow green pink} -textvariable ::highlight_name
-    bind .tools.hcolor <<ComboboxSelected>> {
-        set_highlight_name $::highlight_name
-    }
 
     ttk::label .tools.bl -text "Blur:"
     ttk::spinbox .tools.blur -from 4 -to 48 -increment 2 -width 3 \
@@ -2355,35 +2356,41 @@ proc create_ui {} {
     grid rowconfigure    .cframe 0 -weight 1
     grid columnconfigure .cframe 0 -weight 1
 
-    catch {refresh_checker}
+    # --- bindings (all in one place) ---
     bind .c <Configure> { catch {refresh_checker} }
 
-    catch {apply_shape_style}
-    catch {update_capture_sensitive_ui}
-    catch {update_export_state}
-    catch {update_open_with_state}
-    catch {update_undo_state}
-
-    wm geometry . 986x560
-    update idletasks
+    bind .tools.shape  <<ComboboxSelected>> { apply_shape_style }
+    bind .tools.style  <<ComboboxSelected>> { apply_shape_style }
+    bind .tools.hcolor <<ComboboxSelected>> {
+        set_highlight_name $::highlight_name
+    }
 
     bind .c <ButtonPress-1>   { start_draw %x %y }
     bind .c <B1-Motion>       { motion_draw %x %y %s }
-	bind .c <Motion> {
-   		 if {$::tool eq "text" || $::shape_kind eq "text"} {
-   	     motion_draw %x %y %s
-   		 }
-	}
+    bind .c <Motion> {
+        if {$::tool eq "text" || $::shape_kind eq "text"} {
+            motion_draw %x %y %s
+        }
+    }
     bind .c <ButtonRelease-1> { end_draw %x %y %s }
 
-	bind . <Key-a> { bt_tool_hotkey a }
-	bind . <Key-r> { bt_tool_hotkey r }
-	bind . <Key-o> { bt_tool_hotkey o }
-	bind . <Key-t> { bt_tool_hotkey t }
-	bind . <Key-m> { bt_tool_hotkey m }
+    bind . <Key-a> { bt_tool_hotkey a }
+    bind . <Key-r> { bt_tool_hotkey r }
+    bind . <Key-o> { bt_tool_hotkey o }
+    bind . <Key-t> { bt_tool_hotkey t }
+    bind . <Key-m> { bt_tool_hotkey m }
 
     bind . <Control-z> undo_last
     bind . <Control-c> {
+        set w [focus]
+        if {$w ne ""} {
+            set cls ""
+            catch {set cls [winfo class $w]}
+            if {$cls in {Entry TEntry Text}} {
+                # let the entry keep Ctrl+C for text
+                return
+            }
+        }
         if {[have_capture]} {
             copy_to_clipboard
         } else {
@@ -2397,15 +2404,14 @@ proc create_ui {} {
             set_status "Capture the screen or a region before saving."
         }
     }
+
     bind all <Escape> {
         set ::drawing 0
         catch {.c delete temp}
         set ::temp_item ""
         cancel_text_preview
     }
-    bind .c <Escape> {
-        cancel_text_preview
-    }
+    bind .c <Escape> { cancel_text_preview }
     bind .style.textgrp.entry <Escape> {
         cancel_text_preview
         break
@@ -2418,6 +2424,17 @@ proc create_ui {} {
         }
     }
     bind .style.textgrp.entry <Return> { place_pending_text }
+
+    catch {refresh_checker}
+    catch {apply_shape_style}
+    catch {update_capture_sensitive_ui}
+    catch {update_export_state}
+    catch {update_open_with_state}
+    catch {update_undo_state}
+
+    wm geometry . 986x560
+    update idletasks
+
     install_entry_guards
 }
 proc effective_tool {} {
