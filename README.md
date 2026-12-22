@@ -43,7 +43,7 @@ no longer automatic.
 **Required (runtime)**
 - Tcl/Tk 9.x
 - scrot
-- ImageMagick (`magick`; used for conveert/load and some effects)
+- ImageMagick (`magick`; used for convert/load and some effects)
 
 **Optional (runtime)**
 - slop — preferred region geometry
