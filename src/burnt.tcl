@@ -1107,6 +1107,66 @@ proc update_open_with_state {} {
     }
 }
 
+proc bt_clipboard_helper {} {
+    if {[auto_execok xclip] ne ""} { return xclip }
+    if {[auto_execok xsel] ne ""}  { return xsel }
+    return ""
+}
+
+proc copy_to_clipboard {} {
+    if {![have_capture]} {
+        set_status "Capture before copying."
+        return
+    }
+    set helper [bt_clipboard_helper]
+    if {$helper eq ""} {
+        set_status "Install xclip or xsel to copy images."
+        bt_log "clipboard: no xclip/xsel on PATH"
+        return
+    }
+
+    set cfg [config_dir]
+    file mkdir $cfg
+    set tmp [file join $cfg burnt-tickle-clipboard.png]
+    catch {file delete -force $tmp}
+
+    if {![export_png $tmp -silent]} {
+        set_status "Clipboard: export failed."
+        return
+    }
+    if {![file exists $tmp] || [file size $tmp] < 32} {
+        set_status "Clipboard: empty export."
+        return
+    }
+
+    set ok 0
+    if {$helper eq "xclip"} {
+        if {[catch {
+            exec xclip -selection clipboard -t image/png -i $tmp
+        } err] == 0} {
+            set ok 1
+        } else {
+            bt_log "xclip failed: $err"
+        }
+    } elseif {$helper eq "xsel"} {
+        # xsel is weaker for image/png; try anyway
+        if {[catch {
+            exec xsel --clipboard --input < $tmp
+        } err] == 0} {
+            set ok 1
+        } else {
+            bt_log "xsel failed: $err"
+        }
+    }
+
+    if {$ok} {
+        set_status "Copied image to clipboard."
+        bt_log "clipboard: OK via $helper ([file size $tmp] bytes)"
+    } else {
+        set_status "Clipboard helper failed ($helper)."
+    }
+}
+
 proc mark_export_done {path} {
     set ::last_export_path $path
     rebuild_open_with_menu
@@ -2151,21 +2211,22 @@ proc create_ui {} {
     ttk::label .toolbar.dl -text "Delay:"
     ttk::spinbox .toolbar.delay -from 0 -to 30 -width 3 \
         -textvariable ::capture_delay
-
+    ttk::button .toolbar.copy -text "Copy" -command copy_to_clipboard
     ttk::button .toolbar.export -text "Save PNG" -command export_png
     ttk::menubutton .toolbar.open -text "Open with" -menu .toolbar.open.m
     menu .toolbar.open.m -tearoff 0
     ttk::button .toolbar.undo -text "Undo" -command undo_last
     ttk::button .toolbar.clearall -text "Clear all" -command clear_all_annotations
 
-    pack .toolbar.capfull -side left -padx 15
-    pack .toolbar.capreg  -side left -padx 15
-    pack .toolbar.dl      -side left -padx {15 1}
-    pack .toolbar.delay   -side left -padx {1 15}
-    pack .toolbar.undo    -side left -padx 15
-    pack .toolbar.clearall -side left -padx 15
-    pack .toolbar.open    -side left -padx 15
-    pack .toolbar.export  -side left -padx 16
+    pack .toolbar.capfull -side left -padx 6
+    pack .toolbar.capreg  -side left -padx 6
+    pack .toolbar.dl      -side left -padx {6 1}
+    pack .toolbar.delay   -side left -padx {1 6}
+    pack .toolbar.undo    -side left -padx 6
+    pack .toolbar.clearall -side left -padx 6
+    pack .toolbar.open    -side left -padx 6
+    pack .toolbar.copy -side left -padx 6
+    pack .toolbar.export  -side left -padx 6
 
     catch {rebuild_open_with_menu}
 
@@ -2322,6 +2383,13 @@ proc create_ui {} {
 	bind . <Key-m> { bt_tool_hotkey m }
 
     bind . <Control-z> undo_last
+    bind . <Control-c> {
+        if {[have_capture]} {
+            copy_to_clipboard
+        } else {
+            set_status "Capture before copying."
+        }
+    }
     bind . <Control-s> {
         if {[have_capture]} {
             export_png
@@ -2441,7 +2509,6 @@ proc set_tool {t} {
     apply_shape_style
 }
 
-#first
 proc update_capture_sensitive_ui {} {
     set on [have_capture]
     set st [expr {$on ? "!disabled" : "disabled"}]
@@ -2465,6 +2532,13 @@ proc update_capture_sensitive_ui {} {
             .toolbar.open state !disabled
         } else {
             .toolbar.open state disabled
+        }
+    }
+    if {[winfo exists .toolbar.copy]} {
+        if {[have_capture]} {
+            .toolbar.copy state !disabled
+        } else {
+            .toolbar.copy state disabled
         }
     }
 
@@ -3289,15 +3363,15 @@ proc export_png_fallback {filename} {
 
     image delete $out
 }
-proc export_png {{filename ""}} {
+proc export_png {{filename ""} {mode ""}} {
     clear_text_preview
-    puts "=== export_png called ==="
+    set silent [expr {$mode eq "-silent"}]
+    bt_log "=== export_png called === (silent=$silent)"
 
     if {![have_capture]} {
         set_status "Capture the screen or a region before saving."
-        return
+        return 0
     }
-
     if {$filename eq ""} {
         set initdir ""
         if {[info exists ::export_dir] && $::export_dir ne ""} {
@@ -3432,16 +3506,19 @@ proc export_png {{filename ""}} {
     update idletasks
 
     if {$grabbed} {
-        puts "SUCCESS ($how): wrote $filename"
-        mark_export_done $filename
-        set_status "Saved $filename"
-        tk_messageBox -icon info -title "Exported" \
-            -message "Saved to:\n$filename"
-        return
+        bt_log "SUCCESS ($how): wrote $filename"
+        if {!$silent} {
+            mark_export_done $filename
+            set_status "Saved $filename"
+            tk_messageBox -icon info -title "Exported" \
+                -message "Saved to:\n$filename"
+        }
+        return 1
     }
 
-    puts "Falling back to pure-Tk export (tkpath types incomplete)..."
-    export_png_fallback $filename
+    bt_log "Falling back to pure-Tk export (tkpath types incomplete)..."
+    set ok [export_png_fallback $filename $silent]
+    return $ok
 }
 proc have_capture {} {
     if {![winfo exists .c]} {
@@ -3489,6 +3566,13 @@ proc update_export_state {} {
        .toolbar.export state !disabled
     } else {
        .toolbar.export state disabled
+    }
+    if {[winfo exists .toolbar.copy]} {
+        if {[have_capture]} {
+            .toolbar.copy state !disabled
+        } else {
+            .toolbar.copy state disabled
+        }
     }
 }
 proc bresenham_line {photo x1 y1 x2 y2 color} {
