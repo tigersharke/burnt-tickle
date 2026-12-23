@@ -2382,20 +2382,26 @@ proc create_ui {} {
         -textvariable ::capture_delay
     ttk::button .toolbar.copy -text "Copy" -command copy_to_clipboard
     ttk::button .toolbar.export -text "Save PNG" -command export_png
+    ttk::label .toolbar.exl -text "Scale:"
+    ttk::combobox .toolbar.exportscale -width 28 -state readonly \
+        -values [export_scale_labels]
+    .toolbar.exportscale set [export_scale_label_from_id $::export_scale]
     ttk::menubutton .toolbar.open -text "Open with" -menu .toolbar.open.m
     menu .toolbar.open.m -tearoff 0
     ttk::button .toolbar.undo -text "Undo" -command undo_last
     ttk::button .toolbar.clearall -text "Clear all" -command clear_all_annotations
 
-    pack .toolbar.capfull -side left -padx 6
-    pack .toolbar.capreg  -side left -padx 6
-    pack .toolbar.dl      -side left -padx {6 1}
-    pack .toolbar.delay   -side left -padx {1 6}
-    pack .toolbar.undo    -side left -padx 6
-    pack .toolbar.clearall -side left -padx 6
-    pack .toolbar.open    -side left -padx 6
-    pack .toolbar.copy -side left -padx 6
-    pack .toolbar.export  -side left -padx 6
+    pack .toolbar.capfull -side left -padx 3
+    pack .toolbar.capreg  -side left -padx 3
+    pack .toolbar.dl      -side left -padx {3 1}
+    pack .toolbar.delay   -side left -padx {1 3}
+    pack .toolbar.undo    -side left -padx 3
+    pack .toolbar.clearall -side left -padx 3
+    pack .toolbar.open    -side left -padx 3
+    pack .toolbar.copy -side left -padx 3
+    pack .toolbar.exl -side left -padx {3 1}
+    pack .toolbar.exportscale -side left -padx {1 2}
+    pack .toolbar.export  -side left -padx 3
 
     catch {rebuild_open_with_menu}
 
@@ -2526,6 +2532,10 @@ proc create_ui {} {
     bind .tools.style  <<ComboboxSelected>> { apply_shape_style }
     bind .tools.hcolor <<ComboboxSelected>> {
         set_highlight_name $::highlight_name
+    }
+    bind .toolbar.exportscale <<ComboboxSelected>> {
+        set ::export_scale [export_scale_id_from_label [.toolbar.exportscale get]]
+        set_status "Export scale: [.toolbar.exportscale get]"
     }
 
     bind .c <ButtonPress-1>   { start_draw %x %y }
@@ -2695,9 +2705,11 @@ proc update_capture_sensitive_ui {} {
 
     foreach w {
         .toolbar.export
+        .toolbar.exportscale
         .tools.shape .tools.style
         .tools.color .tools.thickness .tools.hcolor .tools.blur
-        .style.fontgrp.size .style.fontgrp.face .style.textgrp.entry .style.textgrp.clear
+        .style.fontgrp.size .style.fontgrp.face
+        .style.textgrp.entry .style.textgrp.clear
         .style.markgrp.spin .style.markgrp.reset
     } {
         if {[winfo exists $w]} {
@@ -2708,7 +2720,7 @@ proc update_capture_sensitive_ui {} {
     catch {update_open_with_state}
 
     if {[winfo exists .toolbar.copy]} {
-        if {[have_capture]} {
+        if {$on} {
             .toolbar.copy state !disabled
         } else {
             .toolbar.copy state disabled
@@ -3510,16 +3522,49 @@ proc place_numbered_marker {x y} {
 # ------------------------------------------------------------
 proc export_scale_geom {preset} {
     switch -exact -- $preset {
-        none - "" { return "" }
+        none - ""   { return "" }
+        max-2048    { return "2048x2048>" }
         1080p       { return "1920x1080>" }
         720p        { return "1280x720>" }
         x-post      { return "1600x900>" }
         ig-square   { return "1080x1080>" }
         ig-portrait { return "1080x1350>" }
         linkedin    { return "1200x628>" }
-        max-2048    { return "2048x2048>" }
         default     { return "" }
     }
+}
+proc export_scale_choices {} {
+    # label -> id  (order = combobox order, roughly large → smaller box)
+    return {
+        "Full size (no scale)"     none
+        "Max edge 2048px"          max-2048
+        "1920×1080 (desktop / Discord)" 1080p
+        "1600×900 (X post)"        x-post
+        "1280×720"                 720p
+        "1080×1350 (IG 4:5)"       ig-portrait
+        "1080×1080 (IG square)"    ig-square
+        "1200×628 (LinkedIn card)" linkedin
+    }
+}
+
+proc export_scale_labels {} {
+    set labs {}
+    foreach {lab id} [export_scale_choices] { lappend labs $lab }
+    return $labs
+}
+
+proc export_scale_id_from_label {lab} {
+    foreach {l id} [export_scale_choices] {
+        if {$l eq $lab} { return $id }
+    }
+    return none
+}
+
+proc export_scale_label_from_id {id} {
+    foreach {l i} [export_scale_choices] {
+        if {$i eq $id} { return $l }
+    }
+    return "Full size (no scale)"
 }
 proc export_apply_scale {path} {
     set geom [export_scale_geom $::export_scale]
@@ -3836,12 +3881,18 @@ proc update_undo_state {} {
 }
 proc update_export_state {} {
     if {![winfo exists .toolbar.export]} {
-			return
-	}
+        return
+    }
     if {[have_capture]} {
-       .toolbar.export state !disabled
+        .toolbar.export state !disabled
+        if {[winfo exists .toolbar.exportscale]} {
+            .toolbar.exportscale state !disabled
+        }
     } else {
-       .toolbar.export state disabled
+        .toolbar.export state disabled
+        if {[winfo exists .toolbar.exportscale]} {
+            .toolbar.exportscale state disabled
+        }
     }
     if {[winfo exists .toolbar.copy]} {
         if {[have_capture]} {
@@ -3851,6 +3902,7 @@ proc update_export_state {} {
         }
     }
 }
+
 proc bresenham_line {photo x1 y1 x2 y2 color} {
     set dx [expr {abs($x2 - $x1)}]
     set dy [expr {abs($y2 - $y1)}]
