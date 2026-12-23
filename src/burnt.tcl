@@ -1589,6 +1589,9 @@ proc config_set_key {key val} {
         export_dir {
             set ::export_dir $val
         }
+        export_scale {
+            set ::export_scale $val
+        }
         open_with {
             set lst {}
             foreach f [split $val ,] {
@@ -1614,6 +1617,8 @@ proc load_user_config {} {
     set ::open_with_list {feh gimp}
     set ::last_export_path ""
     set ::blur_block 12
+	set ::export_scale "none"
+	# none | 1080p | 720p | x-post | ig-square | ig-portrait | linkedin | max-2048
 
     ensure_user_config
     set conf [config_path]
@@ -1687,9 +1692,6 @@ proc canvas_y {y} { .c canvasy $y }
 proc get_dpi_scale {} {
     set dpi [tk scaling]
     return [expr {$dpi / 1.333}]
-}
-proc stroke_opts {} {
-    return [list -stroke $::color -strokewidth $::thickness]
 }
 proc capture_fullscreen {} {
     update idletasks
@@ -3491,6 +3493,38 @@ proc place_numbered_marker {x y} {
 # ------------------------------------------------------------
 # PNG Export with annotation rendering
 # ------------------------------------------------------------
+proc export_scale_geom {preset} {
+    switch -exact -- $preset {
+        none - "" { return "" }
+        1080p       { return "1920x1080>" }
+        720p        { return "1280x720>" }
+        x-post      { return "1600x900>" }
+        ig-square   { return "1080x1080>" }
+        ig-portrait { return "1080x1350>" }
+        linkedin    { return "1200x628>" }
+        max-2048    { return "2048x2048>" }
+        default     { return "" }
+    }
+}
+proc export_apply_scale {path} {
+    set geom [export_scale_geom $::export_scale]
+    if {$geom eq ""} { return 1 }
+    if {![bt_have magick] && [auto_execok magick] eq ""} {
+        bt_log "export scale skipped: no magick"
+        return 0
+    }
+    set tmp ${path}.scale.png
+    if {[catch {
+        exec magick $path -resize $geom $tmp
+        file rename -force $tmp $path
+    } err]} {
+        catch {file delete -force $tmp}
+        bt_log "export scale failed: $err"
+        return 0
+    }
+    bt_log "export scaled to $geom → $path"
+    return 1
+}
 proc export_png_fallback {filename} {
     puts "=== export_png_fallback called ==="
     set w $::img_width
