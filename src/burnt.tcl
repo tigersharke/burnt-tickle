@@ -975,18 +975,33 @@ proc bt_startup_banner {} {
     }
     bt_log "============================================================"
 }
+
 proc bt_busy_show {msg} {
     if {![winfo exists .btbusy]} {
         toplevel .btbusy
         wm title .btbusy "Burnt Tickle"
         wm resizable .btbusy 0 0
-        wm attributes .btbusy -topmost 1
-        # Optional: wm transient .btbusy .
+        catch {wm attributes .btbusy -topmost 1}
         ttk::label .btbusy.l -textvariable ::bt(busy_msg) -padding 16
         pack .btbusy.l
     }
     set ::bt(busy_msg) $msg
     catch {wm deiconify .btbusy}
+    update idletasks
+
+    # Center on the screen that holds the root window
+    set sw [winfo screenwidth .]
+    set sh [winfo screenheight .]
+    set bw [winfo reqwidth .btbusy]
+    set bh [winfo reqheight .btbusy]
+    if {$bw < 1} { set bw 200 }
+    if {$bh < 1} { set bh 60 }
+    set x [expr {($sw - $bw) / 2}]
+    set y [expr {($sh - $bh) / 2}]
+    if {$x < 0} { set x 0 }
+    if {$y < 0} { set y 0 }
+    wm geometry .btbusy +${x}+${y}
+
     catch {raise .btbusy}
     update idletasks
     update
@@ -1452,23 +1467,6 @@ proc example_conf_path {} {
         }
     }
     return ""
-}
-
-proc capture_delay_wait {} {
-    set d 0
-    if {[info exists ::capture_delay]} {
-        set d $::capture_delay
-    }
-    if {![string is integer -strict $d] || $d <= 0} {
-        return
-    }
-    for {set i $d} {$i > 0} {incr i -1} {
-        set_status "Capture in $i…"
-        bt_log "Capture in $i…"
-        after 1000 {set ::_bt_delay_tick 1}
-        vwait ::_bt_delay_tick
-    }
-    set_status "Capturing…"
 }
 
 proc ensure_user_config {} {
@@ -2447,10 +2445,10 @@ proc create_ui {} {
 
     # Group: text entry + clear
     ttk::labelframe .style.textgrp -text "Text"
-    ttk::entry .style.textgrp.entry -textvariable ::text_entry_value -width 8
+    ttk::entry .style.textgrp.entry -textvariable ::text_entry_value -width 42
     ttk::button .style.textgrp.clear -text "×" -width 2 -command clear_text_entry
     pack .style.textgrp.clear -side right -padx 2 -pady 2
-    pack .style.textgrp.entry -side left -padx 2 -pady 2 -expand 1 -fill x
+    pack .style.textgrp.entry -side left -padx 2 -pady 2
 
     # Group: marker + reset
     ttk::labelframe .style.markgrp -text "Marker #"
@@ -2468,7 +2466,7 @@ proc create_ui {} {
     grid .style.fontgrp .style.textgrp .style.markgrp -in .style \
         -row 0 -padx 3 -sticky ew
     grid columnconfigure .style 0 -weight 0
-    grid columnconfigure .style 1 -weight 1
+    grid columnconfigure .style 1 -weight 0
     grid columnconfigure .style 2 -weight 0
 
     # ------------------------------------------------------------------
@@ -2932,8 +2930,10 @@ proc fit_window_to_image {} {
 
     set sw [winfo screenwidth .]
     set sh [winfo screenheight .]
-    set maxw [expr {$sw - 16}]
-    set maxh [expr {$sh - 48}]
+    set maxw [expr {int($sw * 0.80)}]
+    set maxh [expr {int($sh * 0.80)}]
+    if {$maxw > $sw - 16} { set maxw [expr {$sw - 16}] }
+    if {$maxh > $sh - 48} { set maxh [expr {$sh - 48}] }
 
     set need_x [expr {$W > $maxw}]
     set need_y [expr {$H + $chrome > $maxh}]
