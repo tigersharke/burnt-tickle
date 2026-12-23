@@ -137,6 +137,8 @@ set ::highlight_name yellow
 
 set ::text_entry_max 2000
 
+#TEMP
+#set ::export_scale 1080p
 
 # ------------------------------------------------------------
 # Utility
@@ -1333,6 +1335,17 @@ proc copy_to_clipboard {} {
         set_status "Clipboard helper failed ($helper)."
     }
 }
+proc export_png_write_base {filename} {
+    set base [lindex [.c find withtag baseimage] 0]
+    if {$base eq ""} { return 0 }
+    set baseimg [.c itemcget $base -image]
+    if {$baseimg eq ""} { return 0 }
+    if {[catch {$baseimg write $filename -format png} err]} {
+        bt_log "base photo write failed: $err"
+        return 0
+    }
+    return 1
+}
 
 proc mark_export_done {path} {
     set ::last_export_path $path
@@ -1618,6 +1631,8 @@ proc load_user_config {} {
     set ::last_export_path ""
     set ::blur_block 12
 	set ::export_scale "none"
+    # DEBUG only — remove after test
+    #set ::export_scale 1080p
 	# none | 1080p | 720p | x-post | ig-square | ig-portrait | linkedin | max-2048
 
     ensure_user_config
@@ -3586,6 +3601,9 @@ proc export_png_fallback {filename} {
     if {[catch {
         $out write $filename -format png
         puts "SUCCESS: wrote $filename"
+        if {![export_apply_scale $filename]} {
+            puts "export scale failed; full size kept"
+        }
         mark_export_done $filename
         tk_messageBox -icon info -title "Exported" \
             -message "Saved to:\n$filename"
@@ -3638,6 +3656,27 @@ proc export_png {{filename ""} {mode ""}} {
     set w $::img_width
     set h $::img_height
     puts "Export target size: ${w}x${h}"
+
+    # Full-display (or larger) images cannot be window-grabbed without cropping.
+    set sw [winfo screenwidth .]
+    set sh [winfo screenheight .]
+    if {$w >= $sw - 16 || $h >= $sh - 48} {
+        if {[export_png_write_base $filename]} {
+            bt_log "SUCCESS (base photo ${w}x${h}): wrote $filename"
+            if {!$silent} {
+                if {![export_apply_scale $filename]} {
+                    set_status "Saved (scale failed; full size kept): $filename"
+                } else {
+                    set_status "Saved $filename"
+                }
+                mark_export_done $filename
+                tk_messageBox -icon info -title "Exported" \
+                    -message "Saved to:\n$filename"
+            }
+            return 1
+        }
+        bt_log "base photo write failed; trying window grab anyway"
+    }
 
     clear_text_preview
     .c xview moveto 0
@@ -3741,8 +3780,12 @@ proc export_png {{filename ""} {mode ""}} {
     if {$grabbed} {
         bt_log "SUCCESS ($how): wrote $filename"
         if {!$silent} {
+            if {![export_apply_scale $filename]} {
+                set_status "Saved (scale failed; full size kept): $filename"
+            } else {
+                set_status "Saved $filename"
+            }
             mark_export_done $filename
-            set_status "Saved $filename"
             tk_messageBox -icon info -title "Exported" \
                 -message "Saved to:\n$filename"
         }
