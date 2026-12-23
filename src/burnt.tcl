@@ -933,6 +933,9 @@ proc bt_startup_banner {} {
     if {$::bt(without_xwd)} { lappend flags --without-xwd }
     if {$::bt(autograb) eq "region"}     { lappend flags --region-pick }
     if {$::bt(autograb) eq "fullscreen"} { lappend flags --fullscreen-grab }
+    if {[info exists ::capture_delay] && $::capture_delay > 0} {
+        lappend flags "--delay $::capture_delay"
+    }
     if {[llength $flags]} {
         bt_log "  Flags: $flags"
     } else {
@@ -972,6 +975,48 @@ proc bt_startup_banner {} {
     }
     bt_log "============================================================"
 }
+proc bt_busy_show {msg} {
+    if {![winfo exists .btbusy]} {
+        toplevel .btbusy
+        wm title .btbusy "Burnt Tickle"
+        wm resizable .btbusy 0 0
+        wm attributes .btbusy -topmost 1
+        # Optional: wm transient .btbusy .
+        ttk::label .btbusy.l -textvariable ::bt(busy_msg) -padding 16
+        pack .btbusy.l
+    }
+    set ::bt(busy_msg) $msg
+    catch {wm deiconify .btbusy}
+    catch {raise .btbusy}
+    update idletasks
+    update
+}
+
+proc bt_busy_hide {} {
+    if {[winfo exists .btbusy]} {
+        catch {destroy .btbusy}
+    }
+}
+
+proc capture_delay_wait {} {
+    set d 0
+    if {[info exists ::capture_delay]} {
+        set d $::capture_delay
+    }
+    if {![string is integer -strict $d] || $d <= 0} {
+        return
+    }
+    for {set i $d} {$i > 0} {incr i -1} {
+        set msg "Capture in $i…"
+        catch {set_status $msg}
+        bt_log $msg
+        bt_busy_show $msg
+        after 1000 {set ::_bt_delay_tick 1}
+        vwait ::_bt_delay_tick
+    }
+    bt_busy_show "Capturing…"
+    catch {set_status "Capturing…"}
+}
 
 proc parse_argv {} {
     set ::bt(autograb) ""
@@ -982,10 +1027,14 @@ proc parse_argv {} {
     set ::bt(without_slop) 0
     set ::bt(without_xrectsel) 0
     set ::bt(without_imagemagick) 0
+    # capture_delay may already be set from config; CLI overrides below
 
     set rest {}
-    foreach a $::argv {
-        switch -exact -- $a {
+    set argv $::argv
+    set n [llength $argv]
+    for {set i 0} {$i < $n} {incr i} {
+        set a [lindex $argv $i]
+        switch -glob -- $a {
             -q - --quiet { set ::bt(quiet) 1 }
             --sample { set ::bt(sample) 1 }
             --testing { set ::bt(testing) 1 }
@@ -1004,9 +1053,10 @@ proc parse_argv {} {
                 puts "  --without-xrectsel       treat xrectsel as not installed"
                 puts "  --without-imagemagick    treat magick/import as not installed"
                 puts "  --without-xwd            treat xwd as not installed"
+                puts "  --delay N                wait N seconds before capture (0-30)"
+                puts "  --region, --region-pick  start UI then region capture"
+                puts "  --fullscreen, --fullscreen-grab  start UI then fullscreen capture"
                 puts "  -h, --help               this help"
-                puts "  --region, --region-pick         start UI then region capture"
-                puts "  --fullscreen, --fullscreen-grab start UI then fullscreen capture"
                 exit 0
             }
             --region - --region-pick {
@@ -1015,13 +1065,33 @@ proc parse_argv {} {
             --fullscreen - --fullscreen-grab {
                 set ::bt(autograb) fullscreen
             }
+            --delay {
+                incr i
+                if {$i >= $n} {
+                    puts stderr "burnt-tickle: --delay needs a number"
+                    exit 1
+                }
+                set val [lindex $argv $i]
+                if {![string is integer -strict $val] || $val < 0 || $val > 30} {
+                    puts stderr "burnt-tickle: --delay expects integer 0..30 (got $val)"
+                    exit 1
+                }
+                set ::capture_delay $val
+            }
+            --delay=* {
+                set val [string range $a 8 end]
+                if {![string is integer -strict $val] || $val < 0 || $val > 30} {
+                    puts stderr "burnt-tickle: --delay expects integer 0..30 (got $val)"
+                    exit 1
+                }
+                set ::capture_delay $val
+            }
             default { lappend rest $a }
         }
     }
     set ::argv $rest
     bt_startup_banner
 }
-
 proc test_region_method {} {
     if {!$::bt(testing)} { return "" }
     if {[info exists ::bt(test_region_done)] && $::bt(test_region_done)} {
@@ -1723,6 +1793,7 @@ proc capture_fullscreen {} {
 
     bt_log "Captured via $how ($tmp)  ${elapsed}ms"
     load_image_file $tmp
+    bt_busy_hide
 }
 # Parse "X Y W H" or "WxH+X+Y" into a list: x y w h
 # Returns empty list on failure
@@ -1975,6 +2046,7 @@ proc capture_region {} {
 
     bt_log "Region via $how ($tmp)  ${elapsed}ms"
     load_image_file $tmp
+    bt_busy_hide
 }
 
 proc text_ghost_string {} {
@@ -2703,6 +2775,7 @@ proc load_photo_via_ppm {path ppm mw mh} {
     if {$mw > 0 && $mh > 0} {
         set geom "${mw}x${mh}>"
         set_status "Converting capture (max ${mw}x${mh})…"
+        bt_busy_show "Converting capture (max ${mw}x${mh})…"
         bt_log "  magick resize $geom"
         set ok [expr {
             [catch {exec magick $path -resize $geom -depth 8 -define ppm:format=6 $ppm} err] == 0 ||
@@ -2710,6 +2783,7 @@ proc load_photo_via_ppm {path ppm mw mh} {
         }]
     } else {
         set_status "Converting capture at full resolution…"
+        bt_busy_show "Converting full-resolution image…"
         bt_log "  magick full-res → ppm"
         set ok [expr {
             [catch {exec magick $path -depth 8 -define ppm:format=6 $ppm} err] == 0 ||
@@ -2727,7 +2801,10 @@ proc load_photo_via_ppm {path ppm mw mh} {
     }
     bt_log "  converted ppm size=[file size $ppm]"
 
+    bt_busy_show "Loading into editor…"
+    set_status "Loading into editor…"
     set img [read_ppm_p6 $ppm]
+
     catch {file delete -force $ppm}
     if {$img ne ""} {
         bt_log "  read_ppm_p6 OK: [$img cget -width]x[$img cget -height]"
