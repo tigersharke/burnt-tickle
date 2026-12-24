@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.2.9"
+set ::app(version)     "0.2.9.1"
 
 set ::tool        "arrow"     ;# effective id used by draw code
 set ::shape_kind  "arrow"     ;# arrow | rect | oval | text | marker
