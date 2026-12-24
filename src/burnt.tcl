@@ -2538,8 +2538,8 @@ proc create_ui {} {
         set_highlight_name $::highlight_name
     }
     bind .outbar.exportscale <<ComboboxSelected>> {
-        set ::export_scale [export_scale_id_from_label .outbar.exportscale get]]
-        set_status "Export scale: .outbar.exportscale get]"
+        set ::export_scale [export_scale_id_from_label [.outbar.exportscale get]]
+        set_status "Export scale: [.outbar.exportscale get]"
     }
 
     bind .c <ButtonPress-1>   { start_draw %x %y }
