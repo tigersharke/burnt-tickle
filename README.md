@@ -11,32 +11,51 @@ Inspired by classic Flameshot-style workflows without Qt/Wayland requirements.
 
 ## Features
 - Fullscreen and region capture (scrot; region geometry via slop or xrectsel)
-- Capture delay; CLI autograb (`--region`, `--fullscreen`)
+- Capture delay (UI spinbox and CLI `--delay N`); CLI autograb (`--region`, `--fullscreen`)
 - Annotations: arrows; rectangles and ovals (outline, filled, highlight, blur, spotlight)
 - Text with live ghost preview (click to place)
 - Numbered markers with contrast-aware fill, label, and ring
 - PNG save; **Copy** to clipboard (xclip preferred)
 - **Open with** cascades: current view (with annotations) or initial capture file
+- **Export scale** presets (optional shrink-to-fit box; aspect ratio preserved; no upscale)
 - Working image size matches the capture by default (full resolution when possible)
+- Busy indicator during delay / convert / load (including CLI autograb)
 - User config under `~/.burnt-tickle` or `~/.config/burnt-tickle`
 - Entry guards (invalid values restored on leave)
 - Developer triage: `--testing`, `--without-*`, `-q` / `--quiet`
 
-### Image size (0.2.8)
+### Image size
 
 Large captures are loaded at **full resolution** into the editor when possible.
-Save, Copy, and Open → *Added annotations* use that same working size.
+The editor window is limited to roughly **80% of the screen** with scrollbars so
+the UI does not force a full-desktop window.
 
-Optional config keys `capture_max_width` / `capture_max_height` can still limit
-the working size (set to `0` for no cap; the default). If a full-resolution load
-fails, Burnt Tickle may fall back to a smaller working size and report that in
-the status/log.
+Save, Copy, and Open → *Added annotations* follow the working image size when
+export uses the normal path. Optional **Scale** presets only **shrink** the
+saved file to fit inside a chosen box (for example 1920×1080); small images are
+not stretched.
 
-Open → *Initial capture* opens the original grab file on disk (useful when you
-want the file scrot wrote, independent of the editor view).
+Optional config keys `capture_max_width` / `capture_max_height` can limit the
+working size (`0` = no cap, the default). If a full-resolution load fails,
+Burnt Tickle may fall back to a smaller working size and report that in the
+status/log.
+
+When a capture is as large as the display, Save may write the **base capture
+photo** at full pixel size (screen-grab of the canvas cannot show every pixel
+under the tool rows). Open → *Initial capture* always refers to the grab file
+on disk.
 
 Earlier builds often downscaled large grabs toward 1920×1080 on load; that is
 no longer automatic.
+
+### Export scale (config)
+
+In `burnt-tickle.conf` use `key = value` form, for example:
+
+```text
+export_scale = none
+# export_scale = 1080p
+# export_scale = max-2048
 
 ## Requirements
 
@@ -60,7 +79,9 @@ no longer automatic.
 tclsh9.1 src/burnt.tcl
 tclsh9.1 src/burnt.tcl --region
 tclsh9.1 src/burnt.tcl --fullscreen
+tclsh9.1 src/burnt.tcl --fullscreen --delay 3
 ```
+Installed name is typically burnt-tickle (wrapper from the FreeBSD port or your install).
 
 ## Capture tips
 - Region: drag a rectangle (slop); double-click a window for that window (incl. frame);
@@ -82,6 +103,7 @@ for testing.
 - `-q` / `--quiet` — less terminal logging
 - `--region` — Autograb region after UI is ready
 - `--fullscreen` — Autograb fullscreen after UI is ready
+- `--delay N` — wait N seconds before capture (0–30); works with autograb
 - `--sample` — Load built-in test image (no capture)
 - `--testing` — cycle capture backends (developer triage)
 - `--without-scrot, --without-slop, --without-xrectsel, 
@@ -93,8 +115,8 @@ Example: share/burnt-tickle.conf.example (installed under share/burnt-tickle/
 when packaged). On first run a user config is created under the preferred config
 directory as burnt-tickle.conf.
 
-Useful keys include fonts, open_with, export_dir, capture delay, and optional
-capture_max_width / capture_max_height (use 0 for full-resolution working images).
+Useful keys include fonts, open_with, export_dir, capture delay, export_scale and optional
+capture_max_width / capture_max_height.
 
 ## FreeBSD
 Port leaf: https://github.com/tigersharke/freebsd-burnt-tickle

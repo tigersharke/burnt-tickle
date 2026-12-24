@@ -30,6 +30,7 @@
 # Optional: capture_max_width 1920 / capture_max_height 1080 to limit working size
 # capture_max_width = 0
 # capture_max_height = 0
+# Example cap: capture_max_width = 1920 and capture_max_height = 1080
 
 # --- Export / tools (optional; empty = auto-detect) ---
 # Default save folder for the Export dialog.
@@ -44,6 +45,17 @@
  
 # Seconds to wait before capture (0 = none). Useful to open menus first.
 # capture_delay = 3
+
+# Optional shrink-to-fit on Save PNG only (aspect kept; never upscales).
+# none = full working size. Same ids as the Scale control in the UI.
+# export_scale = none
+# export_scale = 1080p
+# export_scale = max-2048
+# export_scale = 720p
+# export_scale = x-post
+# export_scale = ig-square
+# export_scale = ig-portrait
+# export_scale = linkedin
 
 # Pixel size for Blur rect/oval (larger = stronger privacy). Default 12.
 # blur_block = 12

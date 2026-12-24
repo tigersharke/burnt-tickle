@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.2.8"
+set ::app(version)     "0.2.9"
 
 set ::tool        "arrow"     ;# effective id used by draw code
 set ::shape_kind  "arrow"     ;# arrow | rect | oval | text | marker
@@ -1187,12 +1187,12 @@ proc open_with_resolve_path {} {
 }
 
 proc rebuild_open_with_menu {} {
-    if {![winfo exists .toolbar.open.m]} return
-    .toolbar.open.m delete 0 end
+    if {![winfo exists .outbar.open.m]} return
+    .outbar.open.m delete 0 end
 
     # Cascade menus must not be re-created if they already exist
     foreach sub {ann cap} {
-        set w .toolbar.open.m.$sub
+        set w .outbar.open.m.$sub
         if {[winfo exists $w]} {
             destroy $w
         }
@@ -1204,26 +1204,26 @@ proc rebuild_open_with_menu {} {
         if {$cmd ne ""} { lappend apps $cmd }
     }
     if {[llength $apps] == 0} {
-        .toolbar.open.m add command \
+        .outbar.open.m add command \
             -label "(set open_with in burnt-tickle.conf)" \
             -state disabled
         return
     }
 
-    menu .toolbar.open.m.ann -tearoff 0
-    menu .toolbar.open.m.cap -tearoff 0
+    menu .outbar.open.m.ann -tearoff 0
+    menu .outbar.open.m.cap -tearoff 0
 
     foreach cmd $apps {
-        .toolbar.open.m.ann add command -label $cmd \
+        .outbar.open.m.ann add command -label $cmd \
             -command [list open_with_app $cmd annotated]
-        .toolbar.open.m.cap add command -label $cmd \
+        .outbar.open.m.cap add command -label $cmd \
             -command [list open_with_app $cmd capture]
     }
 
-    .toolbar.open.m add cascade -label "Added annotations" \
-        -menu .toolbar.open.m.ann
-    .toolbar.open.m add cascade -label "Initial capture" \
-        -menu .toolbar.open.m.cap
+    .outbar.open.m add cascade -label "Added annotations" \
+        -menu .outbar.open.m.ann
+    .outbar.open.m add cascade -label "Initial capture" \
+        -menu .outbar.open.m.cap
 }
 
 proc open_with_app {cmd {mode annotated}} {
@@ -1268,11 +1268,11 @@ proc open_with_app {cmd {mode annotated}} {
 }
 
 proc update_open_with_state {} {
-    if {![winfo exists .toolbar.open]} return
+    if {![winfo exists .outbar.open]} return
     if {[have_capture]} {
-        .toolbar.open state !disabled
+        .outbar.open state !disabled
     } else {
-        .toolbar.open state disabled
+        .outbar.open state disabled
     }
 }
 
@@ -2361,50 +2361,54 @@ proc install_entry_guards {} {
 # ------------------------------------------------------------
 proc create_ui {} {
     wm title . "$::app(name) $::app(version)"
-    wm minsize . 986 360
+    wm minsize . 1024 280
     if {$::bt(autograb) ne ""} {
         wm withdraw .
     }
-    wm geometry . 780x560
+    wm geometry . 1024x280
 
     # ------------------------------------------------------------------
-    # Row 1: capture + file
-    # ------------------------------------------------------------------
+    # ---- Row A: capture ----
     ttk::frame .toolbar
-    pack .toolbar -side top -fill x -padx 4 -pady 2
+    pack .toolbar -side top -fill x -padx 4 -pady {2 0}
 
-    ttk::button .toolbar.capfull -text "Screen" \
-        -command capture_fullscreen
-    ttk::button .toolbar.capreg -text "Region" \
-        -command capture_region
-    ttk::label .toolbar.dl -text "Delay:"
+    ttk::button .toolbar.capfull -text "Screen" -command capture_fullscreen
+    ttk::button .toolbar.capreg  -text "Region" -command capture_region
+    ttk::label  .toolbar.dl -text "Delay:"
     ttk::spinbox .toolbar.delay -from 0 -to 30 -width 3 \
         -textvariable ::capture_delay
-    ttk::button .toolbar.copy -text "Copy" -command copy_to_clipboard
-    ttk::button .toolbar.export -text "Save PNG" -command export_png
-    ttk::label .toolbar.exl -text "Scale:"
-    ttk::combobox .toolbar.exportscale -width 28 -state readonly \
-        -values [export_scale_labels]
-    .toolbar.exportscale set [export_scale_label_from_id $::export_scale]
-    ttk::menubutton .toolbar.open -text "Open with" -menu .toolbar.open.m
-    menu .toolbar.open.m -tearoff 0
-    ttk::button .toolbar.undo -text "Undo" -command undo_last
-    ttk::button .toolbar.clearall -text "Clear all" -command clear_all_annotations
 
-    pack .toolbar.capfull -side left -padx 3
-    pack .toolbar.capreg  -side left -padx 3
-    pack .toolbar.dl      -side left -padx {3 1}
-    pack .toolbar.delay   -side left -padx {1 3}
-    pack .toolbar.undo    -side left -padx 3
-    pack .toolbar.clearall -side left -padx 3
-    pack .toolbar.open    -side left -padx 3
-    pack .toolbar.copy -side left -padx 3
-    pack .toolbar.exl -side left -padx {3 1}
-    pack .toolbar.exportscale -side left -padx {1 2}
-    pack .toolbar.export  -side left -padx 3
+    pack .toolbar.capfull -side left -padx {2 1} -pady 3
+    pack .toolbar.capreg  -side left -padx 1 -pady 3
+    pack .toolbar.dl      -side left -padx {6 1} -pady 3
+    pack .toolbar.delay   -side left -padx {1 2} -pady 3
+
+    # ---- Row B: export + history ----
+    ttk::frame .outbar
+    pack .outbar -side top -fill x -padx 4 -pady {0 2}
+
+    ttk::label .outbar.exl -text "Scale:"
+    ttk::combobox .outbar.exportscale -width 18 -state readonly \
+        -values [export_scale_labels]
+    .outbar.exportscale set [export_scale_label_from_id $::export_scale]
+
+    ttk::button .outbar.copy -text "Copy" -command copy_to_clipboard
+    ttk::button .outbar.export -text "Save PNG" -command export_png
+    ttk::menubutton .outbar.open -text "Open with" -menu .outbar.open.m
+    menu .outbar.open.m -tearoff 0
+
+    ttk::button .outbar.undo -text "Undo" -command undo_last
+    ttk::button .outbar.clearall -text "Clear all" -command clear_all_annotations
+
+    pack .outbar.exl -side left -padx {2 1} -pady 3
+    pack .outbar.exportscale -side left -padx {1 4} -pady 3
+    pack .outbar.copy -side left -padx 2 -pady 3
+    pack .outbar.export -side left -padx 2 -pady 3
+    pack .outbar.open -side left -padx 2 -pady 3
+    pack .outbar.undo -side left -padx 2 -pady 3
+    pack .outbar.clearall -side left -padx 2 -pady 3
 
     catch {rebuild_open_with_menu}
-
     # ------------------------------------------------------------------
     # Row 2: shape, style, color, width, highlight, blur
     # ------------------------------------------------------------------
@@ -2533,9 +2537,9 @@ proc create_ui {} {
     bind .tools.hcolor <<ComboboxSelected>> {
         set_highlight_name $::highlight_name
     }
-    bind .toolbar.exportscale <<ComboboxSelected>> {
-        set ::export_scale [export_scale_id_from_label [.toolbar.exportscale get]]
-        set_status "Export scale: [.toolbar.exportscale get]"
+    bind .outbar.exportscale <<ComboboxSelected>> {
+        set ::export_scale [export_scale_id_from_label .outbar.exportscale get]]
+        set_status "Export scale: .outbar.exportscale get]"
     }
 
     bind .c <ButtonPress-1>   { start_draw %x %y }
@@ -2605,7 +2609,7 @@ proc create_ui {} {
     catch {update_open_with_state}
     catch {update_undo_state}
 
-    wm geometry . 986x560
+    wm geometry . 1024x280
     update idletasks
 
     install_entry_guards
@@ -2704,8 +2708,8 @@ proc update_capture_sensitive_ui {} {
     set st [expr {$on ? "!disabled" : "disabled"}]
 
     foreach w {
-        .toolbar.export
-        .toolbar.exportscale
+       .outbar.export
+       .outbar.exportscale
         .tools.shape .tools.style
         .tools.color .tools.thickness .tools.hcolor .tools.blur
         .style.fontgrp.size .style.fontgrp.face
@@ -3855,43 +3859,43 @@ proc update_undo_state {} {
     }
 
     # Undo
-    if {[winfo exists .toolbar.undo]} {
+    if {[winfo exists .outbar.undo]} {
         if {$n > 0} {
-            .toolbar.undo state !disabled
-            .toolbar.undo configure -text "Undo ($n)"
+            .outbar.undo state !disabled
+            .outbar.undo configure -text "Undo ($n)"
             catch {
                 ttk::style configure UndoReady.TButton -foreground #8b0000
-                .toolbar.undo configure -style UndoReady.TButton
+                .outbar.undo configure -style UndoReady.TButton
             }
         } else {
-            .toolbar.undo state disabled
-            .toolbar.undo configure -text "Undo"
-            catch {.toolbar.undo configure -style TButton}
+            .outbar.undo state disabled
+            .outbar.undo configure -text "Undo"
+            catch {.outbar.undo configure -style TButton}
         }
     }
 
     # Clear all — same rule as Undo (dim until first annotation on stack)
-    if {[winfo exists .toolbar.clearall]} {
+    if {[winfo exists .outbar.clearall]} {
         if {$n > 0} {
-            .toolbar.clearall state !disabled
+            .outbar.clearall state !disabled
         } else {
-            .toolbar.clearall state disabled
+            .outbar.clearall state disabled
         }
     }
 }
 proc update_export_state {} {
-    if {![winfo exists .toolbar.export]} {
+    if {![winfo exists.outbar.export]} {
         return
     }
     if {[have_capture]} {
-        .toolbar.export state !disabled
-        if {[winfo exists .toolbar.exportscale]} {
-            .toolbar.exportscale state !disabled
+       .outbar.export state !disabled
+        if {[winfo exists.outbar.exportscale]} {
+           .outbar.exportscale state !disabled
         }
     } else {
-        .toolbar.export state disabled
-        if {[winfo exists .toolbar.exportscale]} {
-            .toolbar.exportscale state disabled
+       .outbar.export state disabled
+        if {[winfo exists.outbar.exportscale]} {
+           .outbar.exportscale state disabled
         }
     }
     if {[winfo exists .toolbar.copy]} {
