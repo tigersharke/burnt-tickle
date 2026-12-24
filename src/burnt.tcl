@@ -1241,26 +1241,38 @@ proc open_with_app {cmd {mode annotated}} {
 
     set path ""
     if {$mode eq "capture"} {
-        set path [open_with_resolve_path]
-        # Prefer raw capture when asked
+        # Raw grab only — not the last Save
         if {[info exists ::last_capture_path] &&
             $::last_capture_path ne "" &&
             [file exists $::last_capture_path]} {
             set path $::last_capture_path
         }
-    } else {
-        # annotated: same pipeline as clipboard
-        set cfg [config_dir]
-        file mkdir $cfg
-        set path [file join $cfg burnt-tickle-view.png]
-        catch {file delete -force $path}
-        if {![export_png $path -silent]} {
-            set_status "Open with: export failed."
+        if {$path eq ""} {
+            set_status "No capture file on disk."
             return
         }
-        if {![file exists $path] || [file size $path] < 32} {
-            set_status "Open with: empty export."
-            return
+    } else {
+        # Prefer last successful Save PNG when still present
+        if {[info exists ::last_export_path] &&
+            $::last_export_path ne "" &&
+            [file exists $::last_export_path]} {
+            set path $::last_export_path
+            bt_log "open_with annotated: last save $path"
+        } else {
+            # Live canvas (annotations) → temp export
+            set cfg [config_dir]
+            file mkdir $cfg
+            set path [file join $cfg burnt-tickle-view.png]
+            catch {file delete -force $path}
+            if {![export_png $path -silent]} {
+                set_status "Open with: export failed."
+                return
+            }
+            if {![file exists $path] || [file size $path] < 32} {
+                set_status "Open with: empty export."
+                return
+            }
+            bt_log "open_with annotated: temp view $path"
         }
     }
 
@@ -2708,8 +2720,9 @@ proc update_capture_sensitive_ui {} {
     set st [expr {$on ? "!disabled" : "disabled"}]
 
     foreach w {
-       .outbar.export
-       .outbar.exportscale
+        .outbar.export
+        .outbar.exportscale
+        .outbar.copy
         .tools.shape .tools.style
         .tools.color .tools.thickness .tools.hcolor .tools.blur
         .style.fontgrp.size .style.fontgrp.face
@@ -2723,11 +2736,11 @@ proc update_capture_sensitive_ui {} {
 
     catch {update_open_with_state}
 
-    if {[winfo exists .toolbar.copy]} {
+    if {[winfo exists .outbar.copy]} {
         if {$on} {
-            .toolbar.copy state !disabled
+            .outbar.copy state !disabled
         } else {
-            .toolbar.copy state disabled
+            .outbar.copy state disabled
         }
     }
 
@@ -3884,25 +3897,25 @@ proc update_undo_state {} {
     }
 }
 proc update_export_state {} {
-    if {![winfo exists.outbar.export]} {
+    if {![winfo exists .outbar.export]} {
         return
     }
     if {[have_capture]} {
-       .outbar.export state !disabled
-        if {[winfo exists.outbar.exportscale]} {
-           .outbar.exportscale state !disabled
+        .outbar.export state !disabled
+        if {[winfo exists .outbar.exportscale]} {
+            .outbar.exportscale state !disabled
         }
     } else {
-       .outbar.export state disabled
-        if {[winfo exists.outbar.exportscale]} {
-           .outbar.exportscale state disabled
+        .outbar.export state disabled
+        if {[winfo exists .outbar.exportscale]} {
+            .outbar.exportscale state disabled
         }
     }
-    if {[winfo exists .toolbar.copy]} {
+    if {[winfo exists .outbar.copy]} {
         if {[have_capture]} {
-            .toolbar.copy state !disabled
+            .outbar.copy state !disabled
         } else {
-            .toolbar.copy state disabled
+            .outbar.copy state disabled
         }
     }
 }
