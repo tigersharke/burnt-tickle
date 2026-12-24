@@ -3719,10 +3719,13 @@ proc export_png {{filename ""} {mode ""}} {
     set h $::img_height
     puts "Export target size: ${w}x${h}"
 
-    # Full-display (or larger) images cannot be window-grabbed without cropping.
+    # Full-display images: write base photo only when there are no canvas
+    # annotations (otherwise this path would drop arrows/text/shapes).
     set sw [winfo screenwidth .]
     set sh [winfo screenheight .]
-    if {$w >= $sw - 16 || $h >= $sh - 48} {
+    set has_ann [expr {[llength [.c find withtag annotation]] > 0}]
+
+    if {!$has_ann && ($w >= $sw - 16 || $h >= $sh - 48)} {
         if {[export_png_write_base $filename]} {
             bt_log "SUCCESS (base photo ${w}x${h}): wrote $filename"
             if {!$silent} {
@@ -3738,6 +3741,8 @@ proc export_png {{filename ""} {mode ""}} {
             return 1
         }
         bt_log "base photo write failed; trying window grab anyway"
+    } elseif {$has_ann && ($w >= $sw - 16 || $h >= $sh - 48)} {
+        bt_log "annotations present — window grab (may crop on full-display images)"
     }
 
     clear_text_preview
