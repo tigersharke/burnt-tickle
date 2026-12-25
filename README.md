@@ -50,7 +50,7 @@ In `burnt-tickle.conf` use `key = value` form, for example:
 export_scale = none
 # export_scale = 1080p
 # export_scale = max-2048
-
+```
 ## Requirements
 
 **Required (runtime)**
