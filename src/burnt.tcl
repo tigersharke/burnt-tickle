@@ -75,7 +75,10 @@ set ::checker_c2   "#646464"
 
 set ::last_export_path ""
 set ::last_capture_path ""
+set ::export_history {}          ;# session list of saved PNGs (most recent first)
+set ::export_history_max 8
 set ::open_with_list {feh gimp}
+set ::open_with_app ""
 
 set ::capture_delay 0
 
@@ -136,9 +139,6 @@ set ::highlight_palette {
 set ::highlight_name yellow
 
 set ::text_entry_max 2000
-
-#TEMP
-#set ::export_scale 1080p
 
 # ------------------------------------------------------------
 # Utility
@@ -1190,40 +1190,49 @@ proc rebuild_open_with_menu {} {
     if {![winfo exists .outbar.open.m]} return
     .outbar.open.m delete 0 end
 
-    # Cascade menus must not be re-created if they already exist
-    foreach sub {ann cap} {
+    foreach sub {recent} {
         set w .outbar.open.m.$sub
-        if {[winfo exists $w]} {
-            destroy $w
-        }
+        if {[winfo exists $w]} { destroy $w }
     }
 
-    set apps {}
+    .outbar.open.m add command -label "Current view (with annotations)" \
+        -command { open_with_target annotated }
+    .outbar.open.m add command -label "Initial capture" \
+        -command { open_with_target capture }
+
+    menu .outbar.open.m.recent -tearoff 0
+    set n 0
+    foreach p $::export_history {
+        if {![file exists $p]} continue
+        incr n
+        .outbar.open.m.recent add command \
+            -label [file tail $p] \
+            -command [list open_with_target saved $p]
+    }
+    if {$n == 0} {
+        .outbar.open.m.recent add command \
+            -label "(no saves this session)" -state disabled
+    }
+    .outbar.open.m add separator
+    .outbar.open.m add cascade -label "Recent saves" \
+        -menu .outbar.open.m.recent
+}
+
+proc rebuild_open_with_apps {} {
+    set vals {}
     foreach cmd $::open_with_list {
         set cmd [string trim $cmd]
-        if {$cmd ne ""} { lappend apps $cmd }
+        if {$cmd ne ""} { lappend vals $cmd }
     }
-    if {[llength $apps] == 0} {
-        .outbar.open.m add command \
-            -label "(set open_with in burnt-tickle.conf)" \
-            -state disabled
+    if {![winfo exists .outbar.owapp]} return
+    .outbar.owapp configure -values $vals
+    if {![llength $vals]} {
+        set ::open_with_app ""
         return
     }
-
-    menu .outbar.open.m.ann -tearoff 0
-    menu .outbar.open.m.cap -tearoff 0
-
-    foreach cmd $apps {
-        .outbar.open.m.ann add command -label $cmd \
-            -command [list open_with_app $cmd annotated]
-        .outbar.open.m.cap add command -label $cmd \
-            -command [list open_with_app $cmd capture]
+    if {$::open_with_app eq "" || $::open_with_app ni $vals} {
+        set ::open_with_app [lindex $vals 0]
     }
-
-    .outbar.open.m add cascade -label "Added annotations" \
-        -menu .outbar.open.m.ann
-    .outbar.open.m add cascade -label "Initial capture" \
-        -menu .outbar.open.m.cap
 }
 
 proc open_with_app {cmd {mode annotated}} {
@@ -1241,7 +1250,6 @@ proc open_with_app {cmd {mode annotated}} {
 
     set path ""
     if {$mode eq "capture"} {
-        # Raw grab only — not the last Save
         if {[info exists ::last_capture_path] &&
             $::last_capture_path ne "" &&
             [file exists $::last_capture_path]} {
@@ -1251,34 +1259,51 @@ proc open_with_app {cmd {mode annotated}} {
             set_status "No capture file on disk."
             return
         }
-    } else {
-        # Prefer last successful Save PNG when still present
-        if {[info exists ::last_export_path] &&
-            $::last_export_path ne "" &&
-            [file exists $::last_export_path]} {
-            set path $::last_export_path
-            bt_log "open_with annotated: last save $path"
-        } else {
-            # Live canvas (annotations) → temp export
-            set cfg [config_dir]
-            file mkdir $cfg
-            set path [file join $cfg burnt-tickle-view.png]
-            catch {file delete -force $path}
-            if {![export_png $path -silent]} {
-                set_status "Open with: export failed."
-                return
-            }
-            if {![file exists $path] || [file size $path] < 32} {
-                set_status "Open with: empty export."
-                return
-            }
-            bt_log "open_with annotated: temp view $path"
+    } elseif {$mode eq "saved"} {
+        set path $cmd
+        set cmd [lindex $::open_with_list 0]
+        if {$cmd eq ""} {
+            set_status "No open_with apps configured."
+            return
         }
+        if {$path eq "" || ![file exists $path]} {
+            set_status "Saved file no longer exists."
+            return
+        }
+        open_with_file $path $cmd
+        return
+    } else {
+        # annotated: always current canvas → temp
+        set cfg [config_dir]
+        file mkdir $cfg
+        set path [file join $cfg burnt-tickle-view.png]
+        catch {file delete -force $path}
+        if {![export_png $path -silent]} {
+            set_status "Open with: export failed."
+            return
+        }
+        if {![file exists $path] || [file size $path] < 32} {
+            set_status "Open with: empty export."
+            return
+        }
+        bt_log "open_with annotated: temp view $path"
     }
 
     open_with_file $path $cmd
 }
 
+proc open_with_saved {path} {
+    set cmd [lindex $::open_with_list 0]
+    if {$cmd eq ""} {
+        set_status "No open_with apps configured."
+        return
+    }
+    if {$path eq "" || ![file exists $path]} {
+        set_status "Saved file no longer exists."
+        return
+    }
+    open_with_file $path $cmd
+}
 proc update_open_with_state {} {
     if {![winfo exists .outbar.open]} return
     if {[have_capture]} {
@@ -1286,6 +1311,52 @@ proc update_open_with_state {} {
     } else {
         .outbar.open state disabled
     }
+}
+
+proc open_with_target {mode {path ""}} {
+    if {![have_capture] && $mode ne "saved"} {
+        set_status "Capture before opening."
+        return
+    }
+    set cmd [string trim $::open_with_app]
+    if {$cmd eq ""} {
+        set_status "Choose an Open app (or set open_with in config)."
+        return
+    }
+
+    if {$mode eq "capture"} {
+        set path ""
+        if {[info exists ::last_capture_path] &&
+            $::last_capture_path ne "" &&
+            [file exists $::last_capture_path]} {
+            set path $::last_capture_path
+        }
+        if {$path eq ""} {
+            set_status "No capture file on disk."
+            return
+        }
+    } elseif {$mode eq "saved"} {
+        if {$path eq "" || ![file exists $path]} {
+            set_status "Saved file no longer exists."
+            return
+        }
+    } else {
+        # annotated: live canvas
+        set cfg [config_dir]
+        file mkdir $cfg
+        set path [file join $cfg burnt-tickle-view.png]
+        catch {file delete -force $path}
+        if {![export_png $path -silent]} {
+            set_status "Open with: export failed."
+            return
+        }
+        if {![file exists $path] || [file size $path] < 32} {
+            set_status "Open with: empty export."
+            return
+        }
+    }
+
+    open_with_file $path $cmd
 }
 
 proc bt_clipboard_helper {} {
@@ -1360,10 +1431,74 @@ proc export_png_write_base {filename} {
 }
 
 proc mark_export_done {path} {
+    set path [file normalize $path]
     set ::last_export_path $path
+
+    set hist {}
+    lappend hist $path
+    foreach p $::export_history {
+        if {$p ne $path && [file exists $p]} {
+            lappend hist $p
+        }
+    }
+    set ::export_history [lrange $hist 0 [expr {$::export_history_max - 1}]]
+
     rebuild_open_with_menu
     update_open_with_state
     set_status "Saved: $path"
+}
+proc rebuild_open_with_menu {} {
+    if {![winfo exists .outbar.open.m]} return
+    .outbar.open.m delete 0 end
+
+    foreach sub {ann cap recent} {
+        set w .outbar.open.m.$sub
+        if {[winfo exists $w]} {
+            destroy $w
+        }
+    }
+
+    set apps {}
+    foreach cmd $::open_with_list {
+        set cmd [string trim $cmd]
+        if {$cmd ne ""} { lappend apps $cmd }
+    }
+    if {[llength $apps] == 0} {
+        .outbar.open.m add command \
+            -label "(set open_with in burnt-tickle.conf)" \
+            -state disabled
+    } else {
+        menu .outbar.open.m.ann -tearoff 0
+        menu .outbar.open.m.cap -tearoff 0
+        foreach cmd $apps {
+            .outbar.open.m.ann add command -label $cmd \
+                -command [list open_with_app $cmd annotated]
+            .outbar.open.m.cap add command -label $cmd \
+                -command [list open_with_app $cmd capture]
+        }
+        .outbar.open.m add cascade -label "Current view (with annotations)" \
+            -menu .outbar.open.m.ann
+        .outbar.open.m add cascade -label "Initial capture" \
+            -menu .outbar.open.m.cap
+    }
+
+    # Session saves (this run of Burnt Tickle)
+    menu .outbar.open.m.recent -tearoff 0
+    set n 0
+    foreach p $::export_history {
+        if {![file exists $p]} continue
+        incr n
+        .outbar.open.m.recent add command \
+            -label [file tail $p] \
+            -command [list open_with_saved $p]
+    }
+    if {$n == 0} {
+        .outbar.open.m.recent add command -label "(no saves this session)" \
+            -state disabled
+    }
+    .outbar.open.m add separator
+    .outbar.open.m add cascade -label "Recent saves" \
+        -menu .outbar.open.m.recent
 }
 proc open_with_file {path {cmd ""}} {
     if {$path eq "" || ![file exists $path]} {
@@ -2406,7 +2541,10 @@ proc create_ui {} {
 
     ttk::button .outbar.copy -text "Copy" -command copy_to_clipboard
     ttk::button .outbar.export -text "Save PNG" -command export_png
-    ttk::menubutton .outbar.open -text "Open with" -menu .outbar.open.m
+    ttk::label .outbar.owl -text "Open:"
+    ttk::combobox .outbar.owapp -width 10 -state readonly \
+        -textvariable ::open_with_app
+    ttk::menubutton .outbar.open -text "Open…" -menu .outbar.open.m
     menu .outbar.open.m -tearoff 0
 
     ttk::button .outbar.undo -text "Undo" -command undo_last
@@ -2416,7 +2554,9 @@ proc create_ui {} {
     pack .outbar.exportscale -side left -padx {1 4} -pady 3
     pack .outbar.copy -side left -padx 2 -pady 3
     pack .outbar.export -side left -padx 2 -pady 3
-    pack .outbar.open -side left -padx 2 -pady 3
+    pack .outbar.owl -side left -padx {4 1}
+    pack .outbar.owapp -side left -padx {1 2}
+    pack .outbar.open -side left -padx 2
     pack .outbar.undo -side left -padx 2 -pady 3
     pack .outbar.clearall -side left -padx 2 -pady 3
 
@@ -2616,6 +2756,7 @@ proc create_ui {} {
 
     catch {refresh_checker}
     catch {apply_shape_style}
+    catch {update_export_state}
     catch {update_capture_sensitive_ui}
     catch {update_export_state}
     catch {update_open_with_state}
@@ -3724,7 +3865,6 @@ proc export_png {{filename ""} {mode ""}} {
     set sw [winfo screenwidth .]
     set sh [winfo screenheight .]
     set has_ann [expr {[llength [.c find withtag annotation]] > 0}]
-
     if {!$has_ann && ($w >= $sw - 16 || $h >= $sh - 48)} {
         if {[export_png_write_base $filename]} {
             bt_log "SUCCESS (base photo ${w}x${h}): wrote $filename"
