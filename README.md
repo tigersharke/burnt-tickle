@@ -1,6 +1,6 @@
 # Burnt Tickle
 
-Lightweight screenshot capture and annotation for X11, in Tcl/Tk (+ vendored tkpath).
+Lightweight screenshot capture and annotation for X11, in Tcl/Tk (+ vendored tkpath).<br>
 Inspired by classic Flameshot-style workflows without Qt/Wayland requirements.
 
 ## Goals
