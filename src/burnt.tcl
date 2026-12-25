@@ -25,7 +25,7 @@ if {[file readable [file join $rootDir config.tcl]]} {
 # Global state
 # ------------------------------------------------------------
 set ::app(name)        "Burnt Tickle"
-set ::app(version)     "0.2.9.1"
+set ::app(version)     "0.3.0"
 
 set ::tool        "arrow"     ;# effective id used by draw code
 set ::shape_kind  "arrow"     ;# arrow | rect | oval | text | marker
@@ -1174,6 +1174,15 @@ proc test_advance_full {{elapsed_ms 0} {result "?"}} {
         set ::bt(test_index_full) 0
     }
 }
+proc update_open_with_state {} {
+    set st [expr {[have_capture] ? "!disabled" : "disabled"}]
+    foreach w {.outbar.open .outbar.owapp} {
+        if {[winfo exists $w]} {
+            catch {$w state $st}
+        }
+    }
+}
+
 proc open_with_resolve_path {} {
     if {$::last_export_path ne "" && [file exists $::last_export_path]} {
         return $::last_export_path
@@ -1186,6 +1195,7 @@ proc open_with_resolve_path {} {
     return ""
 }
 
+#first
 proc rebuild_open_with_menu {} {
     if {![winfo exists .outbar.open.m]} return
     .outbar.open.m delete 0 end
@@ -1446,59 +1456,6 @@ proc mark_export_done {path} {
     rebuild_open_with_menu
     update_open_with_state
     set_status "Saved: $path"
-}
-proc rebuild_open_with_menu {} {
-    if {![winfo exists .outbar.open.m]} return
-    .outbar.open.m delete 0 end
-
-    foreach sub {ann cap recent} {
-        set w .outbar.open.m.$sub
-        if {[winfo exists $w]} {
-            destroy $w
-        }
-    }
-
-    set apps {}
-    foreach cmd $::open_with_list {
-        set cmd [string trim $cmd]
-        if {$cmd ne ""} { lappend apps $cmd }
-    }
-    if {[llength $apps] == 0} {
-        .outbar.open.m add command \
-            -label "(set open_with in burnt-tickle.conf)" \
-            -state disabled
-    } else {
-        menu .outbar.open.m.ann -tearoff 0
-        menu .outbar.open.m.cap -tearoff 0
-        foreach cmd $apps {
-            .outbar.open.m.ann add command -label $cmd \
-                -command [list open_with_app $cmd annotated]
-            .outbar.open.m.cap add command -label $cmd \
-                -command [list open_with_app $cmd capture]
-        }
-        .outbar.open.m add cascade -label "Current view (with annotations)" \
-            -menu .outbar.open.m.ann
-        .outbar.open.m add cascade -label "Initial capture" \
-            -menu .outbar.open.m.cap
-    }
-
-    # Session saves (this run of Burnt Tickle)
-    menu .outbar.open.m.recent -tearoff 0
-    set n 0
-    foreach p $::export_history {
-        if {![file exists $p]} continue
-        incr n
-        .outbar.open.m.recent add command \
-            -label [file tail $p] \
-            -command [list open_with_saved $p]
-    }
-    if {$n == 0} {
-        .outbar.open.m.recent add command -label "(no saves this session)" \
-            -state disabled
-    }
-    .outbar.open.m add separator
-    .outbar.open.m add cascade -label "Recent saves" \
-        -menu .outbar.open.m.recent
 }
 proc open_with_file {path {cmd ""}} {
     if {$path eq "" || ![file exists $path]} {
@@ -2560,6 +2517,7 @@ proc create_ui {} {
     pack .outbar.undo -side left -padx 2 -pady 3
     pack .outbar.clearall -side left -padx 2 -pady 3
 
+    catch {rebuild_open_with_apps}
     catch {rebuild_open_with_menu}
     # ------------------------------------------------------------------
     # Row 2: shape, style, color, width, highlight, blur
@@ -2978,10 +2936,12 @@ proc load_photo_via_ppm {path ppm mw mh} {
 
     if {!$ok} {
         bt_log "  magick failed"
+        bt_busy_hide
         return ""
     }
     if {![file exists $ppm] || [file size $ppm] < 32} {
         bt_log "  ppm missing after convert"
+        bt_busy_hide
         return ""
     }
     bt_log "  converted ppm size=[file size $ppm]"
@@ -2994,6 +2954,7 @@ proc load_photo_via_ppm {path ppm mw mh} {
     if {$img ne ""} {
         bt_log "  read_ppm_p6 OK: [$img cget -width]x[$img cget -height]"
     }
+    bt_busy_hide
     return $img
 }
 proc read_ppm_p6 {path} {
@@ -3898,7 +3859,7 @@ proc export_png {{filename ""} {mode ""}} {
     .c configure -width $w -height $h
 
     set tbh 0
-    foreach fr {.toolbar .tools .style .status} {
+    foreach fr {.toolbar .outbar .tools .style .status} {
         if {[winfo exists $fr]} {
             incr tbh [winfo reqheight $fr]
         }
@@ -3914,6 +3875,24 @@ proc export_png {{filename ""} {mode ""}} {
     focus -force .
     update idletasks
     update
+
+    set ch [winfo height .c]
+    set cw [winfo width .c]
+    if {$ch < $h || $cw < $w} {
+        set extra_h [expr {$h - $ch + 8}]
+        set extra_w [expr {$w - $cw + 8}]
+        if {$extra_h < 0} { set extra_h 0 }
+        if {$extra_w < 0} { set extra_w 0 }
+        set gh [expr {min($gh + $extra_h, $sh - 10)}]
+        set gw [expr {min($gw + $extra_w, $sw - 10)}]
+        wm geometry . ${gw}x${gh}
+        update idletasks
+        update
+        set ch [winfo height .c]
+        set cw [winfo width .c]
+        bt_log "export canvas after adjust: ${cw}x${ch} (target ${w}x${h})"
+    }
+
     after 50 {set ::_bt_grab_ready 1}
     vwait ::_bt_grab_ready
 

@@ -26,7 +26,7 @@
 # marker_next = 1
 # marker_radius_pad = 1.35
 
-# --- Capture editor limits (0 = use built-in default) ---
+# --- Capture editor limits (0 = no limit; full resolution when possible) ---
 # Optional: capture_max_width 1920 / capture_max_height 1080 to limit working size
 # capture_max_width = 0
 # capture_max_height = 0
@@ -39,9 +39,9 @@
 #   or ~/.burnt-tickle if that directory exists
 # export_dir = /home/you/Pictures
  
-# After Save PNG, use the "Open with" menu (not automatic).
-# Comma-separated commands:
-# open_with = feh, gimp, xdg-open
+# Apps listed in the Open: combobox (comma-separated). First entry is the default.
+# Menu chooses what to open: current view, initial capture, or recent saves this session.
+# open_with = feh, gimp
  
 # Seconds to wait before capture (0 = none). Useful to open menus first.
 # capture_delay = 3
