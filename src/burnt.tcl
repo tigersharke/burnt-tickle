@@ -1963,10 +1963,8 @@ proc rf_draw {} {
     if {![winfo exists .rf.c]} return
     lassign [rf_norm] x1 y1 x2 y2
     .rf.c delete rf
-    # No outside dimming — frame only (underlay photo shows desktop if present)
     .rf.c create rectangle $x1 $y1 $x2 $y2 \
         -outline #00e5ff -width 2 -tags rf
-    catch {.rf.c raise rf}
 }
 
 proc rf_hit {x y} {
@@ -2104,6 +2102,7 @@ proc rf_click {x y} {
 # Returns "x y w h" or "" if cancelled
 proc region_frame_pick {} {
     set ::rf(result) ""
+    set ::rf(shot) ""
     set ::rf(active) 1
     set ::rf(mode) ""
     set ::rf(x1) 0
@@ -2116,8 +2115,16 @@ proc region_frame_pick {} {
     set shot [file join $cfg burnt-tickle-rf-bg.png]
     catch {file delete -force $shot}
 
-    # Optional underlay: frozen desktop (not a "dim outside" effect).
-    # Without scrot/import the overlay stays blank/black; move/resize still work.
+    # Hide UI so it is not in the snapshot
+    set oldgeom ""
+    if {[winfo exists .]} {
+        set oldgeom [wm geometry .]
+        wm withdraw .
+        update
+        after 50 {set ::_rf_snap 1}
+        vwait ::_rf_snap
+    }
+
     set haveBg 0
     if {[bt_have scrot]} {
         if {![catch {exec -ignorestderr scrot -o $shot}] &&
@@ -2132,6 +2139,33 @@ proc region_frame_pick {} {
         }
     }
 
+    if {!$haveBg} {
+        if {$oldgeom ne ""} {
+            catch {wm deiconify .; wm geometry . $oldgeom}
+        }
+        set ::rf(active) 0
+        bt_log "region-frame: no snapshot; caller should fall back to slop"
+        return ""
+    }
+    set ::rf(shot) $shot
+
+    if {[info exists ::rf(bgimg)] && $::rf(bgimg) ne ""} {
+        catch {image delete $::rf(bgimg)}
+    }
+    set ::rf(bgimg) ""
+    # Prefer full-res path used elsewhere in the app
+    if {[catch {set ::rf(bgimg) [load_photo_any $shot]}] ||
+        $::rf(bgimg) eq "" || [$::rf(bgimg) cget -width] < 1} {
+        catch {image delete $::rf(bgimg)}
+        set ::rf(bgimg) ""
+        if {$oldgeom ne ""} {
+            catch {wm deiconify .; wm geometry . $oldgeom}
+        }
+        set ::rf(active) 0
+        bt_log "region-frame: snapshot load failed; fall back to slop"
+        return ""
+    }
+
     catch {destroy .rf}
     toplevel .rf
     wm withdraw .rf
@@ -2141,27 +2175,9 @@ proc region_frame_pick {} {
     set sh [winfo screenheight .]
     wm geometry .rf ${sw}x${sh}+0+0
 
-    canvas .rf.c -highlightthickness 0 -cursor crosshair \
-        -background #1e1e1e -borderwidth 0
+    canvas .rf.c -highlightthickness 0 -cursor crosshair -borderwidth 0
     pack .rf.c -fill both -expand 1
-    .rf.c configure -width $sw -height $sh
-
-    if {[info exists ::rf(bgimg)] && $::rf(bgimg) ne ""} {
-        catch {image delete $::rf(bgimg)}
-        set ::rf(bgimg) ""
-    }
-    if {$haveBg} {
-        set ::rf(bgimg) ""
-        if {[catch {set ::rf(bgimg) [image create photo -file $shot]}]} {
-            catch {set ::rf(bgimg) [load_photo_any $shot]}
-        }
-        if {$::rf(bgimg) ne "" && [$::rf(bgimg) cget -width] > 0} {
-            .rf.c create image 0 0 -image $::rf(bgimg) -anchor nw -tags rfbg
-        } else {
-            set ::rf(bgimg) ""
-            set haveBg 0
-        }
-    }
+    .rf.c create image 0 0 -image $::rf(bgimg) -anchor nw -tags rfbg
 
     bind .rf.c <ButtonPress-1>   { rf_press   %X %Y }
     bind .rf.c <B1-Motion>       { rf_drag    %X %Y }
@@ -2171,8 +2187,6 @@ proc region_frame_pick {} {
     bind .rf.c <Return>          { rf_confirm }
     bind .rf <Escape>            { rf_cancel; break }
     bind .rf.c <Escape>          { rf_cancel; break }
-    bind .rf <KeyPress-Escape>   { rf_cancel; break }
-    bind .rf.c <KeyPress-Escape> { rf_cancel; break }
 
     wm deiconify .rf
     raise .rf
@@ -2180,12 +2194,7 @@ proc region_frame_pick {} {
     catch {grab set .rf}
     update
 
-    if {$haveBg} {
-        set_status "Region: drag/adjust frame, Enter or double-click inside to capture, Esc cancel"
-    } else {
-        set_status "Region: frame only (no desktop underlay — install scrot for preview). Esc cancel"
-    }
-
+    set_status "Region: drag/move/resize, Enter or double-click inside to capture, Esc cancel"
     tkwait window .rf
 
     catch {grab release .rf}
@@ -2193,7 +2202,9 @@ proc region_frame_pick {} {
         catch {image delete $::rf(bgimg)}
         set ::rf(bgimg) ""
     }
-    catch {file delete -force $shot}
+    if {$oldgeom ne ""} {
+        catch {wm deiconify .; wm geometry . $oldgeom}
+    }
     set_status ""
     return $::rf(result)
 }
