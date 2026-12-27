@@ -1963,16 +1963,10 @@ proc rf_draw {} {
     if {![winfo exists .rf.c]} return
     lassign [rf_norm] x1 y1 x2 y2
     .rf.c delete rf
-    # Dim outside with four rects (simple, no stipple dependency)
-    set sw [winfo screenwidth .]
-    set sh [winfo screenheight .]
-    set dim #000000
-    .rf.c create rectangle 0 0 $sw $y1 -fill $dim -outline {} -stipple gray50 -tags rf
-    .rf.c create rectangle 0 $y2 $sw $sh -fill $dim -outline {} -stipple gray50 -tags rf
-    .rf.c create rectangle 0 $y1 $x1 $y2 -fill $dim -outline {} -stipple gray50 -tags rf
-    .rf.c create rectangle $x2 $y1 $sw $y2 -fill $dim -outline {} -stipple gray50 -tags rf
+    # No outside dimming — frame only (underlay photo shows desktop if present)
     .rf.c create rectangle $x1 $y1 $x2 $y2 \
         -outline #00e5ff -width 2 -tags rf
+    catch {.rf.c raise rf}
 }
 
 proc rf_hit {x y} {
@@ -2093,8 +2087,8 @@ proc rf_cancel {} {
 
 proc rf_close {} {
     set ::rf(active) 0
-    catch {destroy .rf}
     catch {grab release .rf}
+    catch {destroy .rf}
 }
 
 proc rf_click {x y} {
@@ -2117,6 +2111,27 @@ proc region_frame_pick {} {
     set ::rf(x2) 0
     set ::rf(y2) 0
 
+    set cfg [config_dir]
+    file mkdir $cfg
+    set shot [file join $cfg burnt-tickle-rf-bg.png]
+    catch {file delete -force $shot}
+
+    # Optional underlay: frozen desktop (not a "dim outside" effect).
+    # Without scrot/import the overlay stays blank/black; move/resize still work.
+    set haveBg 0
+    if {[bt_have scrot]} {
+        if {![catch {exec -ignorestderr scrot -o $shot}] &&
+            [file exists $shot] && [file size $shot] >= 32} {
+            set haveBg 1
+        }
+    }
+    if {!$haveBg && [bt_have import]} {
+        if {![catch {exec -ignorestderr import -window root $shot}] &&
+            [file exists $shot] && [file size $shot] >= 32} {
+            set haveBg 1
+        }
+    }
+
     catch {destroy .rf}
     toplevel .rf
     wm withdraw .rf
@@ -2127,30 +2142,58 @@ proc region_frame_pick {} {
     wm geometry .rf ${sw}x${sh}+0+0
 
     canvas .rf.c -highlightthickness 0 -cursor crosshair \
-        -background black
+        -background #1e1e1e -borderwidth 0
     pack .rf.c -fill both -expand 1
     .rf.c configure -width $sw -height $sh
+
+    if {[info exists ::rf(bgimg)] && $::rf(bgimg) ne ""} {
+        catch {image delete $::rf(bgimg)}
+        set ::rf(bgimg) ""
+    }
+    if {$haveBg} {
+        set ::rf(bgimg) ""
+        if {[catch {set ::rf(bgimg) [image create photo -file $shot]}]} {
+            catch {set ::rf(bgimg) [load_photo_any $shot]}
+        }
+        if {$::rf(bgimg) ne "" && [$::rf(bgimg) cget -width] > 0} {
+            .rf.c create image 0 0 -image $::rf(bgimg) -anchor nw -tags rfbg
+        } else {
+            set ::rf(bgimg) ""
+            set haveBg 0
+        }
+    }
 
     bind .rf.c <ButtonPress-1>   { rf_press   %X %Y }
     bind .rf.c <B1-Motion>       { rf_drag    %X %Y }
     bind .rf.c <ButtonRelease-1> { rf_release %X %Y }
-    # Double-click inside confirms (single click-after-adjust is easy to misfire)
     bind .rf.c <Double-Button-1> { rf_confirm }
     bind .rf <Return>            { rf_confirm }
-    bind .rf <Escape>            { rf_cancel }
-    bind .rf.c <Escape>          { rf_cancel }
+    bind .rf.c <Return>          { rf_confirm }
+    bind .rf <Escape>            { rf_cancel; break }
+    bind .rf.c <Escape>          { rf_cancel; break }
+    bind .rf <KeyPress-Escape>   { rf_cancel; break }
+    bind .rf.c <KeyPress-Escape> { rf_cancel; break }
 
     wm deiconify .rf
     raise .rf
-    focus -force .rf
+    focus -force .rf.c
     catch {grab set .rf}
     update
 
-    set_status "Region: drag frame, adjust, Enter/double-click inside to capture, Esc cancel"
+    if {$haveBg} {
+        set_status "Region: drag/adjust frame, Enter or double-click inside to capture, Esc cancel"
+    } else {
+        set_status "Region: frame only (no desktop underlay — install scrot for preview). Esc cancel"
+    }
 
-    # Wait until rf_close
     tkwait window .rf
 
+    catch {grab release .rf}
+    if {[info exists ::rf(bgimg)] && $::rf(bgimg) ne ""} {
+        catch {image delete $::rf(bgimg)}
+        set ::rf(bgimg) ""
+    }
+    catch {file delete -force $shot}
     set_status ""
     return $::rf(result)
 }
