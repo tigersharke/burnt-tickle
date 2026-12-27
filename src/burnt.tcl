@@ -60,8 +60,6 @@ set ::text_preview_suppressed 0
 set ::highlight_color "#FFFF00"   ;# yellow
 set ::highlight_opacity 0.35
 
-#set ::img_width        1920
-#set ::img_height       1080
 set ::img_width  0
 set ::img_height 0
 
@@ -146,6 +144,17 @@ set ::highlight_palette {
 set ::highlight_name yellow
 
 set ::text_entry_max 2000
+
+set ::rf(active) 0
+set ::rf(mode)   ""      ;# create | move | resize
+set ::rf(edge)   ""      ;# n s e w ne nw se sw
+set ::rf(x1) 0
+set ::rf(y1) 0
+set ::rf(x2) 0
+set ::rf(y2) 0
+set ::rf(ox) 0
+set ::rf(oy) 0
+set ::rf(result) ""      ;# "x y w h" or ""
 
 # ------------------------------------------------------------
 # Utility
@@ -1937,6 +1946,214 @@ proc parse_geom {s} {
     }
     return {}
 }
+# ------------------------------------------------------------------
+# Region frame overlay (phase 1: free adjust, then confirm)
+# ------------------------------------------------------------------
+proc rf_norm {} {
+    set x1 $::rf(x1)
+    set y1 $::rf(y1)
+    set x2 $::rf(x2)
+    set y2 $::rf(y2)
+    if {$x2 < $x1} { set t $x1; set x1 $x2; set x2 $t }
+    if {$y2 < $y1} { set t $y1; set y1 $y2; set y2 $t }
+    return [list $x1 $y1 $x2 $y2]
+}
+
+proc rf_draw {} {
+    if {![winfo exists .rf.c]} return
+    lassign [rf_norm] x1 y1 x2 y2
+    .rf.c delete rf
+    # Dim outside with four rects (simple, no stipple dependency)
+    set sw [winfo screenwidth .]
+    set sh [winfo screenheight .]
+    set dim #000000
+    .rf.c create rectangle 0 0 $sw $y1 -fill $dim -outline {} -stipple gray50 -tags rf
+    .rf.c create rectangle 0 $y2 $sw $sh -fill $dim -outline {} -stipple gray50 -tags rf
+    .rf.c create rectangle 0 $y1 $x1 $y2 -fill $dim -outline {} -stipple gray50 -tags rf
+    .rf.c create rectangle $x2 $y1 $sw $y2 -fill $dim -outline {} -stipple gray50 -tags rf
+    .rf.c create rectangle $x1 $y1 $x2 $y2 \
+        -outline #00e5ff -width 2 -tags rf
+}
+
+proc rf_hit {x y} {
+    lassign [rf_norm] x1 y1 x2 y2
+    set m 8
+    if {$x < $x1 - $m || $x > $x2 + $m || $y < $y1 - $m || $y > $y2 + $m} {
+        return [list none]
+    }
+    set onL [expr {abs($x - $x1) <= $m}]
+    set onR [expr {abs($x - $x2) <= $m}]
+    set onT [expr {abs($y - $y1) <= $m}]
+    set onB [expr {abs($y - $y2) <= $m}]
+    if {$onT && $onL} { return [list resize nw] }
+    if {$onT && $onR} { return [list resize ne] }
+    if {$onB && $onL} { return [list resize sw] }
+    if {$onB && $onR} { return [list resize se] }
+    if {$onT} { return [list resize n] }
+    if {$onB} { return [list resize s] }
+    if {$onL} { return [list resize w] }
+    if {$onR} { return [list resize e] }
+    if {$x >= $x1 && $x <= $x2 && $y >= $y1 && $y <= $y2} {
+        return [list move]
+    }
+    return [list none]
+}
+
+proc rf_press {x y} {
+    set ::rf(ox) $x
+    set ::rf(oy) $y
+    lassign [rf_norm] x1 y1 x2 y2
+    set has [expr {($x2 - $x1) > 4 && ($y2 - $y1) > 4}]
+
+    if {!$has} {
+        set ::rf(mode) create
+        set ::rf(x1) $x
+        set ::rf(y1) $y
+        set ::rf(x2) $x
+        set ::rf(y2) $y
+        rf_draw
+        return
+    }
+
+    set hit [rf_hit $x $y]
+    set kind [lindex $hit 0]
+    if {$kind eq "resize"} {
+        set ::rf(mode) resize
+        set ::rf(edge) [lindex $hit 1]
+    } elseif {$kind eq "move"} {
+        set ::rf(mode) move
+    } else {
+        # New rect from scratch
+        set ::rf(mode) create
+        set ::rf(x1) $x
+        set ::rf(y1) $y
+        set ::rf(x2) $x
+        set ::rf(y2) $y
+    }
+    rf_draw
+}
+
+proc rf_drag {x y} {
+    if {$::rf(mode) eq ""} return
+    switch -- $::rf(mode) {
+        create {
+            set ::rf(x2) $x
+            set ::rf(y2) $y
+        }
+        move {
+            set dx [expr {$x - $::rf(ox)}]
+            set dy [expr {$y - $::rf(oy)}]
+            set ::rf(x1) [expr {$::rf(x1) + $dx}]
+            set ::rf(y1) [expr {$::rf(y1) + $dy}]
+            set ::rf(x2) [expr {$::rf(x2) + $dx}]
+            set ::rf(y2) [expr {$::rf(y2) + $dy}]
+            set ::rf(ox) $x
+            set ::rf(oy) $y
+        }
+        resize {
+            switch -- $::rf(edge) {
+                n  { set ::rf(y1) $y }
+                s  { set ::rf(y2) $y }
+                w  { set ::rf(x1) $x }
+                e  { set ::rf(x2) $x }
+                nw { set ::rf(x1) $x; set ::rf(y1) $y }
+                ne { set ::rf(x2) $x; set ::rf(y1) $y }
+                sw { set ::rf(x1) $x; set ::rf(y2) $y }
+                se { set ::rf(x2) $x; set ::rf(y2) $y }
+            }
+        }
+    }
+    rf_draw
+}
+
+proc rf_release {x y} {
+    set ::rf(mode) ""
+    set ::rf(edge) ""
+    rf_draw
+}
+
+proc rf_confirm {} {
+    lassign [rf_norm] x1 y1 x2 y2
+    set w [expr {$x2 - $x1}]
+    set h [expr {$y2 - $y1}]
+    if {$w < 4 || $h < 4} {
+        set ::rf(result) ""
+    } else {
+        set ::rf(result) [format "%d %d %d %d" \
+            [expr {int($x1)}] [expr {int($y1)}] \
+            [expr {int($w)}]  [expr {int($h)}]]
+    }
+    rf_close
+}
+
+proc rf_cancel {} {
+    set ::rf(result) ""
+    rf_close
+}
+
+proc rf_close {} {
+    set ::rf(active) 0
+    catch {destroy .rf}
+    catch {grab release .rf}
+}
+
+proc rf_click {x y} {
+    # Click inside existing frame without drag → confirm
+    lassign [rf_norm] x1 y1 x2 y2
+    if {($x2 - $x1) < 5 || ($y2 - $y1) < 5} return
+    set hit [rf_hit $x $y]
+    if {[lindex $hit 0] eq "move"} {
+        rf_confirm
+    }
+}
+
+# Returns "x y w h" or "" if cancelled
+proc region_frame_pick {} {
+    set ::rf(result) ""
+    set ::rf(active) 1
+    set ::rf(mode) ""
+    set ::rf(x1) 0
+    set ::rf(y1) 0
+    set ::rf(x2) 0
+    set ::rf(y2) 0
+
+    catch {destroy .rf}
+    toplevel .rf
+    wm withdraw .rf
+    wm overrideredirect .rf 1
+    wm attributes .rf -topmost 1
+    set sw [winfo screenwidth .]
+    set sh [winfo screenheight .]
+    wm geometry .rf ${sw}x${sh}+0+0
+
+    canvas .rf.c -highlightthickness 0 -cursor crosshair \
+        -background black
+    pack .rf.c -fill both -expand 1
+    .rf.c configure -width $sw -height $sh
+
+    bind .rf.c <ButtonPress-1>   { rf_press   %X %Y }
+    bind .rf.c <B1-Motion>       { rf_drag    %X %Y }
+    bind .rf.c <ButtonRelease-1> { rf_release %X %Y }
+    # Double-click inside confirms (single click-after-adjust is easy to misfire)
+    bind .rf.c <Double-Button-1> { rf_confirm }
+    bind .rf <Return>            { rf_confirm }
+    bind .rf <Escape>            { rf_cancel }
+    bind .rf.c <Escape>          { rf_cancel }
+
+    wm deiconify .rf
+    raise .rf
+    focus -force .rf
+    catch {grab set .rf}
+    update
+
+    set_status "Region: drag frame, adjust, Enter/double-click inside to capture, Esc cancel"
+
+    # Wait until rf_close
+    tkwait window .rf
+
+    set_status ""
+    return $::rf(result)
+}
 proc capture_region {} {
     update idletasks
     if {![bt_any_region_backend]} {
@@ -2038,7 +2255,19 @@ proc capture_region {} {
 
     # --- geometry ---
     set raw ""
-    if {$wantSlop && [bt_have slop]} {
+
+    # Phase 1 region frame (Tk overlay). Empty → fall back to slop/xrectsel.
+    if {$force eq ""} {
+        set raw [string trim [region_frame_pick]]
+        if {$raw ne ""} {
+            set how "region-frame"
+            bt_log "geometry: region-frame -> '$raw'"
+        } else {
+            bt_log "geometry: region-frame cancelled or empty; trying slop/xrectsel"
+        }
+    }
+
+    if {$raw eq "" && $wantSlop && [bt_have slop]} {
         if {![catch {exec -ignorestderr slop -f "%x %y %w %h"} out]} {
             set raw [string trim $out]
             set how "slop"
