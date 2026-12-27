@@ -2484,7 +2484,8 @@ proc create_ui {} {
     wm geometry . 1024x280
 
     # ------------------------------------------------------------------
-    # ---- Row A: capture ----
+    # Row 1 — capture (grid; Quit in trailing column)
+    # ------------------------------------------------------------------
     ttk::frame .toolbar
     pack .toolbar -side top -fill x -padx 4 -pady {2 2}
 
@@ -2493,13 +2494,18 @@ proc create_ui {} {
     ttk::label  .toolbar.dl -text "Delay:"
     ttk::spinbox .toolbar.delay -from 0 -to 30 -width 3 \
         -textvariable ::capture_delay
+    ttk::button .toolbar.quit -text "Quit" -command app_quit
 
-    pack .toolbar.capfull -side left -padx {2 1} -pady 3
-    pack .toolbar.capreg  -side left -padx 1 -pady 3
-    pack .toolbar.dl      -side left -padx {6 1} -pady 3
-    pack .toolbar.delay   -side left -padx {1 2} -pady 3
+    grid .toolbar.capfull -row 0 -column 0 -padx {2 1} -pady 2 -sticky w
+    grid .toolbar.capreg  -row 0 -column 1 -padx 1 -pady 2 -sticky w
+    grid .toolbar.dl      -row 0 -column 2 -padx {6 1} -pady 2 -sticky w
+    grid .toolbar.delay   -row 0 -column 3 -padx {1 2} -pady 2 -sticky w
+    # columns 4–7 empty on this row — widths follow outbar; aligns Quit
+    grid .toolbar.quit    -row 0 -column 8 -padx {558 2} -pady 2 -sticky w
 
-    # ---- Row B: export + history ----
+    # ------------------------------------------------------------------
+    # Row 2 — export / history (grid; Clear all under Quit)
+    # ------------------------------------------------------------------
     ttk::frame .outbar
     pack .outbar -side top -fill x -padx 4 -pady {2 2}
 
@@ -2517,23 +2523,19 @@ proc create_ui {} {
     menu .outbar.open.m -tearoff 0
 
     ttk::button .outbar.undo -text "Undo" -command undo_last
+    ttk::button .outbar.clearall -text "Clear all" -command clear_all_annotations
 
-    ttk::frame .outbar.qc
-    ttk::button .outbar.qc.quit -text "Quit" -command app_quit
-    ttk::button .outbar.qc.clearall -text "Clear all" -command clear_all_annotations
+    grid .outbar.exl         -row 0 -column 0 -padx {2 1} -pady 2 -sticky w
+    grid .outbar.exportscale -row 0 -column 1 -padx {1 4} -pady 2 -sticky w
+    grid .outbar.copy        -row 0 -column 2 -padx 2 -pady 2 -sticky w
+    grid .outbar.export      -row 0 -column 3 -padx 2 -pady 2 -sticky w
+    grid .outbar.owl         -row 0 -column 4 -padx {4 1} -pady 2 -sticky w
+    grid .outbar.owapp       -row 0 -column 5 -padx {1 2} -pady 2 -sticky w
+    grid .outbar.open        -row 0 -column 6 -padx 2 -pady 2 -sticky w
+    grid .outbar.undo        -row 0 -column 7 -padx 2 -pady 2 -sticky w
+    grid .outbar.clearall    -row 0 -column 8 -padx {12 2} -pady 2 -sticky w
 
-    pack .outbar.exl -side left -padx {2 1} -pady 3
-    pack .outbar.exportscale -side left -padx {1 4} -pady 3
-    pack .outbar.copy -side left -padx 2 -pady 3
-    pack .outbar.export -side left -padx 2 -pady 3
-    pack .outbar.owl -side left -padx {4 1}
-    pack .outbar.owapp -side left -padx {1 2}
-    pack .outbar.open -side left -padx 2
-    pack .outbar.undo -side left -padx 2 -pady 3
-    pack .outbar.qc -side left -padx {8 2} -pady 1
-    pack .outbar.qc.quit -side top -fill x -pady {8 2}
-    pack .outbar.qc.clearall -side left
-
+    # No columnconfigure -weight: chrome stays a static left block
 
     catch {rebuild_open_with_apps}
     catch {rebuild_open_with_menu}
@@ -4031,11 +4033,11 @@ proc update_undo_state {} {
     }
 
     # Clear all — same rule as Undo (dim until first annotation on stack)
-    if {[winfo exists .outbar.qc.clearall]} {
+    if {[winfo exists .outbar.clearall]} {
         if {$n > 0} {
-            .outbar.qc.clearall state !disabled
+            .outbar.clearall state !disabled
         } else {
-            .outbar.qc.clearall state disabled
+            .outbar.clearall state disabled
         }
     }
 }
