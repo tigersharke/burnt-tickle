@@ -2080,6 +2080,10 @@ proc rf_confirm {} {
 
 proc rf_cancel {} {
     set ::rf(result) ""
+    if {[info exists ::rf(shot)] && $::rf(shot) ne ""} {
+        catch {file delete -force $::rf(shot)}
+        set ::rf(shot) ""
+    }
     rf_close
 }
 
@@ -2310,6 +2314,44 @@ proc capture_region {} {
     # --- geometry ---
     set raw ""
 
+    # Fast path: live X selectors (no fullscreen underlay)
+    if {$raw eq "" && $wantSlop && [bt_have slop]} {
+        if {![catch {exec -ignorestderr slop -f "%x %y %w %h"} out]} {
+            set raw [string trim $out]
+            set how "slop"
+            bt_log "geometry: slop -> '$raw'"
+        } else {
+            bt_log "geometry: slop failed"
+        }
+    }
+
+    if {$raw eq "" && $wantXrect && [bt_have xrectsel]} {
+        set xrs [bt_tool_path xrectsel]
+        if {$xrs ne "" &&
+            ![catch {exec -ignorestderr $xrs -f "%x %y %w %h"} out2]} {
+            set raw [string trim $out2]
+            set how "xrectsel"
+            bt_log "geometry: xrectsel -> '$raw'"
+        } else {
+            bt_log "geometry: xrectsel failed or unavailable"
+        }
+    }
+
+    # Slow path: Tk frame + snapshot — only with no live geometry tool
+    if {$raw eq "" && $force eq ""} {
+        if {![bt_have slop] && ![bt_have xrectsel]} {
+            set raw [string trim [region_frame_pick]]
+            if {$raw ne ""} {
+                set how "region-frame"
+                bt_log "geometry: region-frame (fallback) -> '$raw'"
+            } else {
+                bt_log "geometry: region-frame cancelled or failed"
+            }
+        } else {
+            bt_log "geometry: skip region-frame (slop/xrectsel preferred)"
+        }
+    }
+
     # Phase 1 region frame (Tk overlay). Empty → fall back to slop/xrectsel.
     if {$force eq ""} {
         set raw [string trim [region_frame_pick]]
@@ -2369,13 +2411,32 @@ proc capture_region {} {
             }
         }
     }
-
     if {$haveGeom} {
         capture_delay_wait
     }
 
     if {$haveGeom} {
-        if {$wantScrotA && [bt_have scrot]} {
+        # Region-frame path: crop the snapshot taken for the overlay (no second grab)
+        if {!$ok && $how eq "region-frame" &&
+            [info exists ::rf(shot)] && $::rf(shot) ne "" &&
+            [file exists $::rf(shot)]} {
+            if {[bt_have magick]} {
+                if {![catch {
+                    exec -ignorestderr magick $::rf(shot) \
+                        -crop ${w}x${h}+${x}+${y} +repage $tmp
+                } errRF] && [file exists $tmp] && [file size $tmp] >= 32} {
+                    set ok 1
+                    set how "region-frame+crop"
+                    bt_log "grab: crop region-frame snapshot ${w}x${h}+${x}+${y}"
+                } else {
+                    bt_log "grab: region-frame magick crop failed"
+                }
+            }
+            catch {file delete -force $::rf(shot)}
+            set ::rf(shot) ""
+        }
+
+        if {!$ok && $wantScrotA && [bt_have scrot]} {
             if {![catch {
                 exec -ignorestderr scrot -a ${x},${y},${w},${h} -o $tmp
             } errA] && [file exists $tmp] && [file size $tmp] >= 32} {
@@ -2406,6 +2467,7 @@ proc capture_region {} {
             }
         }
     }
+
 
     if {!$ok && $wantScrotS && [bt_have scrot]} {
         bt_log "select+grab: scrot -s"
