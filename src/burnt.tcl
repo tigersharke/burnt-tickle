@@ -6,12 +6,19 @@
 
 package require Tk
 
-# Allow finding the vendored tkpath during development
+# Vendored tkpath: dev tree (src/../vendor) or install (…/lib/burnt-tickle/vendor)
 set scriptDir [file dirname [file normalize [info script]]]
-set vendorDir [file join $scriptDir .. vendor tkpath]
-if {[file isdirectory $vendorDir]} {
-    lappend auto_path $vendorDir
+foreach vendorDir [list \
+        [file join $scriptDir vendor tkpath] \
+        [file join $scriptDir .. vendor tkpath] \
+    ] {
+    if {[file isdirectory $vendorDir]} {
+        if {$vendorDir ni $::auto_path} {
+            lappend auto_path $vendorDir
+        }
+    }
 }
+# Wrapper may already set TCLLIBPATH; still safe to require
 
 package require tkpath
 
@@ -2460,6 +2467,11 @@ proc install_entry_guards {} {
         }
     }
 }
+proc app_quit {} {
+    # Plain exit; no dirty prompt for now
+    catch {bt_busy_hide}
+    exit 0
+}
 # ------------------------------------------------------------
 # User interface
 # ------------------------------------------------------------
@@ -2474,7 +2486,7 @@ proc create_ui {} {
     # ------------------------------------------------------------------
     # ---- Row A: capture ----
     ttk::frame .toolbar
-    pack .toolbar -side top -fill x -padx 4 -pady {2 0}
+    pack .toolbar -side top -fill x -padx 4 -pady {2 2}
 
     ttk::button .toolbar.capfull -text "Screen" -command capture_fullscreen
     ttk::button .toolbar.capreg  -text "Region" -command capture_region
@@ -2489,7 +2501,7 @@ proc create_ui {} {
 
     # ---- Row B: export + history ----
     ttk::frame .outbar
-    pack .outbar -side top -fill x -padx 4 -pady {0 2}
+    pack .outbar -side top -fill x -padx 4 -pady {2 2}
 
     ttk::label .outbar.exl -text "Scale:"
     ttk::combobox .outbar.exportscale -width 18 -state readonly \
@@ -2505,7 +2517,10 @@ proc create_ui {} {
     menu .outbar.open.m -tearoff 0
 
     ttk::button .outbar.undo -text "Undo" -command undo_last
-    ttk::button .outbar.clearall -text "Clear all" -command clear_all_annotations
+
+    ttk::frame .outbar.qc
+    ttk::button .outbar.qc.quit -text "Quit" -command app_quit
+    ttk::button .outbar.qc.clearall -text "Clear all" -command clear_all_annotations
 
     pack .outbar.exl -side left -padx {2 1} -pady 3
     pack .outbar.exportscale -side left -padx {1 4} -pady 3
@@ -2515,7 +2530,10 @@ proc create_ui {} {
     pack .outbar.owapp -side left -padx {1 2}
     pack .outbar.open -side left -padx 2
     pack .outbar.undo -side left -padx 2 -pady 3
-    pack .outbar.clearall -side left -padx 2 -pady 3
+    pack .outbar.qc -side left -padx {8 2} -pady 1
+    pack .outbar.qc.quit -side top -fill x -pady {8 2}
+    pack .outbar.qc.clearall -side left
+
 
     catch {rebuild_open_with_apps}
     catch {rebuild_open_with_menu}
@@ -2523,7 +2541,7 @@ proc create_ui {} {
     # Row 2: shape, style, color, width, highlight, blur
     # ------------------------------------------------------------------
     ttk::frame .tools
-    pack .tools -side top -fill x -padx 4 -pady 2
+    pack .tools -side top -fill x -padx 4 -pady {2 2}
 
     ttk::label .tools.sl -text "Shape:"
     ttk::combobox .tools.shape -width 8 -state readonly \
@@ -2567,7 +2585,7 @@ proc create_ui {} {
     # Row 3: text + markers
     # ------------------------------------------------------------------
     ttk::frame .style
-    pack .style -side top -fill x -padx 4 -pady 2
+    pack .style -side top -fill x -padx 4 -pady {2 2}
 
     # Group: font family + size (pt)
     ttk::labelframe .style.fontgrp -text "Font"
@@ -2691,6 +2709,7 @@ proc create_ui {} {
             set_status "Capture the screen or a region before saving."
         }
     }
+    bind . <Control-q> { app_quit }
 
     bind all <Escape> {
         set ::drawing 0
@@ -4012,11 +4031,11 @@ proc update_undo_state {} {
     }
 
     # Clear all — same rule as Undo (dim until first annotation on stack)
-    if {[winfo exists .outbar.clearall]} {
+    if {[winfo exists .outbar.qc.clearall]} {
         if {$n > 0} {
-            .outbar.clearall state !disabled
+            .outbar.qc.clearall state !disabled
         } else {
-            .outbar.clearall state disabled
+            .outbar.qc.clearall state disabled
         }
     }
 }
